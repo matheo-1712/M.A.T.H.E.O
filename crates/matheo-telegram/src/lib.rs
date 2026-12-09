@@ -2,9 +2,28 @@
 
 mod commands;
 
+use std::sync::LazyLock;
 use std::time::Duration;
 
+use serde::Deserialize;
 use teloxide::{prelude::*, RequestError};
+
+/// Les textes des réponses aux commandes, lus depuis `messages.toml` (à la racine de cette crate).
+#[derive(Deserialize)]
+pub(crate) struct Messages {
+    start: String,
+    ping: String,
+    chat_id: String,
+}
+
+pub(crate) static MESSAGES: LazyLock<Messages> =
+    LazyLock::new(|| matheo_messages::load("matheo-telegram", include_str!("../messages.toml")));
+
+/// Vérifie que `messages.toml` est valide. À appeler au démarrage : le bot s'arrête
+/// tout de suite avec une erreur claire plutôt qu'au premier message.
+pub fn check_messages() {
+    LazyLock::force(&MESSAGES);
+}
 
 /// Nombre d'essais au total pour envoyer un message (le premier compris).
 const MAX_TENTATIVES: u32 = 3;
@@ -67,5 +86,16 @@ pub(crate) async fn send_with_retry(bot: &Bot, chat_id: ChatId, texte: &str) -> 
         log::warn!("Envoi Telegram raté (essai {tentative}/{MAX_TENTATIVES}), nouvel essai dans {attente:?} : {error}");
         tokio::time::sleep(attente).await;
         tentative += 1;
+    }
+}
+
+/// -------------------
+/// TEST
+/// -------------------
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn messages_file_is_valid() {
+        super::check_messages();
     }
 }

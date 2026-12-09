@@ -1,0 +1,36 @@
+# Textes du bilan Modrinth quotidien. Modifie-les librement, puis recompile.
+# Les {mots} entre accolades sont remplacés au moment de l'envoi.
+# Texte sur plusieurs lignes : entre """ et """. "\n" = retour à la ligne.
+
+# Le message complet.
+# {date} : voir "date" plus bas · {views}, {downloads} : totaux de la journée, tous projets confondus
+# {revenue} : voir "money", ou "revenue_unavailable" si le token n'a pas le droit « Read payouts »
+# {top} : le classement (top_header puis une ligne "project" par projet), ou rien
+report = """
+📊 Modrinth — {date}
+
+👁 {views} vues
+📥 {downloads} téléchargements
+💰 {revenue}{top}"""
+
+revenue_unavailable = "revenus indisponibles : ajoute le droit « Read payouts » à ton token Modrinth"
+
+# Titre du classement (les \n\n laissent une ligne vide avant).
+top_header = "\n\nTes plus gros projets :"
+
+# Une ligne du classement. {rank} : 1, 2, 3… · {name} : nom du projet
+# {revenue} : "project_revenue" ci-dessous, ou rien si les revenus sont indisponibles
+project = "\n{rank}. {name} : {views} vues · {downloads} téléch.{revenue}"
+project_revenue = " · {revenue}"
+
+# Un montant. {amount} : le nombre avec 2 décimales, ex. "0,08".
+money = "{amount} $"
+
+# La date du bilan, ex. "mardi 8 décembre".
+date = "{weekday} {day} {month}"
+weekdays = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]
+months = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"]
+
+# Séparateurs des nombres : 1 234 567 et 0,08.
+thousands_separator = " "
+decimal_separator = ","

@@ -16,6 +16,8 @@ matheo-telegram = { path = "crates/matheo-telegram" }
 matheo-api = { path = "crates/matheo-api" }
 matheo-scheduler = { path = "crates/matheo-scheduler" }
 matheo-github = { path = "crates/matheo-github" }
+matheo-modrinth = { path = "crates/matheo-modrinth" }
+matheo-messages = { path = "crates/matheo-messages" }
 
 # ---------------------------
 # Bibliothèques externes
@@ -33,4 +35,5 @@ serde_json = "1.0.154"
 teloxide = { version = "0.17.0", features = ["macros"] }
 tokio = { version = "1.54.1", features = ["full"] }
 tokio-cron-scheduler = "0.15.1"
+toml = "1.2.3"
 tower = { version = "0.5.3", features = ["util"] }

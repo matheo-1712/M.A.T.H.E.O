@@ -1,21 +1,49 @@
 //! Les tâches qui se lancent toutes seules, à heure fixe.
 
 use chrono_tz::Europe::Paris;
+use std::sync::LazyLock;
+
 use matheo_github::GithubWatcher;
+use matheo_messages::fill;
+use matheo_modrinth::ModrinthStats;
 use matheo_telegram::MessageManager;
+use serde::Deserialize;
 use tokio_cron_scheduler::{Job, JobScheduler};
+
+/// Les textes des tâches planifiées, lus depuis `messages.toml` (à la racine de cette crate).
+#[derive(Deserialize)]
+pub(crate) struct Messages {
+    good_morning: String,
+    modrinth_error: String,
+}
+
+pub(crate) static MESSAGES: LazyLock<Messages> =
+    LazyLock::new(|| matheo_messages::load("matheo-scheduler", include_str!("../messages.toml")));
+
+/// Vérifie que `messages.toml` est valide. À appeler au démarrage : le bot s'arrête
+/// tout de suite avec une erreur claire plutôt qu'au premier message.
+pub fn check_messages() {
+    LazyLock::force(&MESSAGES);
+}
 
 /// Crée le planificateur, y ajoute les tâches et le démarre.
 ///
-/// `github` vaut `None` si la surveillance GitHub n'est pas configurée dans le `.env`.
-pub async fn start(message_manager: MessageManager, github: Option<GithubWatcher>) -> anyhow::Result<JobScheduler> {
+/// `github` et `modrinth` valent `None` s'ils ne sont pas configurés dans le `.env`.
+pub async fn start(
+    message_manager: MessageManager,
+    github: Option<GithubWatcher>,
+    modrinth: Option<ModrinthStats>,
+) -> anyhow::Result<JobScheduler> {
     let scheduler = JobScheduler::new().await?;
 
     scheduler.add(good_morning(message_manager.clone())?).await?;
     if let Some(watcher) = github {
         // Premier passage tout de suite : envoie les issues ouvertes pendant que le bot était éteint.
         send_github_news(&message_manager, &watcher).await;
-        scheduler.add(github_issues(message_manager, watcher)?).await?;
+        scheduler.add(github_issues(message_manager.clone(), watcher)?).await?;
+    }
+    if let Some(stats) = modrinth {
+        scheduler.add(modrinth_report(message_manager, stats)?).await?;
     }
 
     scheduler.start().await?;
@@ -29,8 +57,7 @@ fn good_morning(message_manager: MessageManager) -> anyhow::Result<Job> {
     let job = Job::new_async_tz("0 0 8 * * *", Paris, move |_id, _scheduler| {
         let message_manager = message_manager.clone();
         Box::pin(async move {
-            let text = "☀️ Bonjour ! Une nouvelle journée commence.";
-            if let Err(error) = message_manager.send(text).await {
+            if let Err(error) = message_manager.send(&MESSAGES.good_morning).await {
                 log::error!("Message du matin non envoyé : {error}");
             }
         })
@@ -55,5 +82,38 @@ async fn send_github_news(message_manager: &MessageManager, watcher: &GithubWatc
         if let Err(error) = message_manager.send(&text).await {
             log::error!("Notification GitHub non envoyée : {error}");
         }
+    }
+}
+
+/// Tous les jours à 09:00 : le bilan Modrinth de la veille.
+fn modrinth_report(message_manager: MessageManager, stats: ModrinthStats) -> anyhow::Result<Job> {
+    let job = Job::new_async_tz("0 0 9 * * *", Paris, move |_id, _scheduler| {
+        let message_manager = message_manager.clone();
+        let stats = stats.clone();
+        Box::pin(async move {
+            let text = match stats.yesterday_report().await {
+                Ok(report) => report,
+                Err(error) => {
+                    log::error!("Bilan Modrinth impossible : {error:#}");
+                    // On prévient quand même : un token expiré passerait sinon inaperçu.
+                    fill(&MESSAGES.modrinth_error, &[("error", &error)])
+                }
+            };
+            if let Err(error) = message_manager.send(&text).await {
+                log::error!("Bilan Modrinth non envoyé : {error}");
+            }
+        })
+    })?;
+    Ok(job)
+}
+
+/// -------------------
+/// TEST
+/// -------------------
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn messages_file_is_valid() {
+        super::check_messages();
     }
 }

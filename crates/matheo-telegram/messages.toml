@@ -1,0 +1,14 @@
+# Réponses aux commandes Telegram. Modifie-les librement, puis recompile.
+# Les {mots} entre accolades sont remplacés au moment de l'envoi.
+#
+# Le texte de /help (la description de chaque commande) n'est pas ici : il est généré
+# à partir des commentaires `///` de l'enum `Command`, dans src/commands.rs.
+
+# /start
+start = "Salut ! Je suis M.A.T.H.E.O, ton assistant. Tape /help."
+
+# /ping
+ping = "Pong ! 🏓"
+
+# /id — {chat_id} : l'identifiant de la conversation.
+chat_id = "Ton chat_id est : {chat_id}"

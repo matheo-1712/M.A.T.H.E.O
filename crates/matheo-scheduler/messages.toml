@@ -1,0 +1,11 @@
+# Messages des tâches planifiées. Modifie-les librement, puis recompile.
+# Les {mots} entre accolades sont remplacés au moment de l'envoi.
+#
+# Les notifications GitHub et le bilan Modrinth ont leurs propres fichiers :
+# crates/matheo-github/messages.toml et crates/matheo-modrinth/messages.toml.
+
+# Tous les jours à 8h.
+good_morning = "☀️ Bonjour ! Une nouvelle journée commence."
+
+# Quand le bilan Modrinth de 9h échoue. {error} : la raison.
+modrinth_error = "⚠️ Bilan Modrinth indisponible : {error}"

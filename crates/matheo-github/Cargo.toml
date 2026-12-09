@@ -7,6 +7,7 @@ edition.workspace = true
 anyhow.workspace = true
 chrono.workspace = true
 log.workspace = true
+matheo-messages.workspace = true
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
