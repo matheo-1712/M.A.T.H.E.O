@@ -13,8 +13,8 @@ pub async fn start(message_manager: MessageManager, github: Option<GithubWatcher
 
     scheduler.add(good_morning(message_manager.clone())?).await?;
     if let Some(watcher) = github {
-        // Premier passage tout de suite : il retient seulement les issues déjà existantes.
-        watcher.check().await;
+        // Premier passage tout de suite : envoie les issues ouvertes pendant que le bot était éteint.
+        send_github_news(&message_manager, &watcher).await;
         scheduler.add(github_issues(message_manager, watcher)?).await?;
     }
 
@@ -44,13 +44,16 @@ fn github_issues(message_manager: MessageManager, watcher: GithubWatcher) -> any
     let job = Job::new_async_tz("0 */10 * * * *", Paris, move |_id, _scheduler| {
         let message_manager = message_manager.clone();
         let watcher = watcher.clone();
-        Box::pin(async move {
-            for text in watcher.check().await {
-                if let Err(error) = message_manager.send(&text).await {
-                    log::error!("Notification GitHub non envoyée : {error}");
-                }
-            }
-        })
+        Box::pin(async move { send_github_news(&message_manager, &watcher).await })
     })?;
     Ok(job)
+}
+
+/// Vérifie GitHub et envoie un message Telegram par nouvelle issue.
+async fn send_github_news(message_manager: &MessageManager, watcher: &GithubWatcher) {
+    for text in watcher.check().await {
+        if let Err(error) = message_manager.send(&text).await {
+            log::error!("Notification GitHub non envoyée : {error}");
+        }
+    }
 }

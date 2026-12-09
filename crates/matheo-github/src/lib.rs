@@ -1,46 +1,69 @@
-//! Surveille des dépôts GitHub et repère les nouvelles issues ouvertes par d'autres personnes.
+//! Repère les nouvelles issues ouvertes par d'autres personnes sur tous tes dépôts GitHub.
+//!
+//! Pas besoin de lister les dépôts : une seule recherche GitHub (`user:ton-pseudo`)
+//! couvre tous ceux qui t'appartiennent, y compris ceux que tu créeras plus tard.
 //!
 //! Cette crate ne connaît pas Telegram : elle renvoie seulement des textes prêts à envoyer.
 //! C'est le planificateur (`matheo-scheduler`) qui décide quand vérifier et où envoyer.
+//!
+//! Les issues déjà vues sont enregistrées dans un fichier : après un redémarrage,
+//! celles ouvertes pendant que le bot était éteint sont quand même envoyées.
 
-use std::collections::HashMap;
+use std::collections::HashSet;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use chrono::{Duration, Utc};
 use serde::Deserialize;
 
-/// Nombre d'issues lues à chaque vérification (les plus récentes d'abord).
-const PAR_PAGE: u32 = 30;
+/// Combien de jours en arrière on cherche. On repasse volontairement sur des issues
+/// déjà vues : la recherche GitHub met parfois une minute à voir une nouvelle issue,
+/// et sans ce chevauchement elle pourrait passer entre deux vérifications.
+/// C'est aussi la durée maximale pendant laquelle le bot peut être éteint sans rien rater.
+const FENETRE_JOURS: i64 = 7;
 
 /// Ce qu'il faut pour surveiller GitHub, lu depuis le `.env`.
 pub struct Settings {
-    /// Ton pseudo GitHub : tes propres issues sont ignorées.
+    /// Ton pseudo GitHub : on surveille tes dépôts et on ignore tes propres issues.
     pub username: String,
-    /// Les dépôts à surveiller, au format `proprietaire/depot`.
-    pub repos: Vec<String>,
-    /// Token GitHub (facultatif) : sans lui, GitHub limite à 60 requêtes par heure.
+    /// Token GitHub (facultatif) : nécessaire pour voir les dépôts privés.
     pub token: Option<String>,
+    /// Le fichier où sont enregistrées les issues déjà vues.
+    pub state_file: PathBuf,
 }
 
-/// Surveille les dépôts et se souvient de la dernière issue vue sur chacun.
+/// Surveille tes dépôts et se souvient des issues déjà vues.
 #[derive(Clone)]
 pub struct GithubWatcher {
     client: reqwest::Client,
     settings: Arc<Settings>,
-    /// Pour chaque dépôt, le plus grand numéro d'issue déjà vu.
-    last_seen: Arc<Mutex<HashMap<String, u64>>>,
+    /// Les identifiants des issues déjà vues. `None` tant qu'on n'a jamais vérifié
+    /// (ni maintenant, ni lors d'un lancement précédent).
+    seen: Arc<Mutex<Option<HashSet<u64>>>>,
+}
+
+/// La réponse de l'API de recherche.
+#[derive(Deserialize)]
+struct SearchResult {
+    items: Vec<Issue>,
 }
 
 /// Une issue telle que l'API GitHub la renvoie (seulement les champs utiles).
 #[derive(Deserialize)]
 struct Issue {
+    /// Identifiant unique sur tout GitHub (contrairement à `number`, unique par dépôt).
+    id: u64,
     number: u64,
     title: String,
     html_url: String,
+    /// Ex. "https://api.github.com/repos/moi/projet".
+    repository_url: String,
+    /// Ex. "2026-12-09T10:00:00Z".
+    created_at: String,
     user: User,
     #[serde(default)]
     labels: Vec<Label>,
-    /// Présent uniquement si c'est en fait une pull request.
-    pull_request: Option<serde::de::IgnoredAny>,
 }
 
 #[derive(Deserialize)]
@@ -57,46 +80,49 @@ struct Label {
 }
 
 impl GithubWatcher {
+    /// Crée le surveillant, en reprenant les issues déjà vues lors du lancement précédent.
     pub fn new(settings: Settings) -> GithubWatcher {
+        let seen = load_seen(&settings.state_file);
         GithubWatcher {
             client: reqwest::Client::new(),
             settings: Arc::new(settings),
-            last_seen: Arc::new(Mutex::new(HashMap::new())),
+            seen: Arc::new(Mutex::new(seen)),
         }
     }
 
-    /// Vérifie tous les dépôts et renvoie un message par nouvelle issue.
+    /// Cherche les nouvelles issues et renvoie un message pour chacune.
     ///
-    /// Au tout premier passage sur un dépôt, on retient seulement où on en est,
-    /// sans rien renvoyer : sinon chaque démarrage enverrait les 30 dernières issues.
+    /// La toute première fois (pas encore de fichier), on retient seulement les issues
+    /// existantes sans rien renvoyer : sinon tu recevrais celles des derniers jours.
     pub async fn check(&self) -> Vec<String> {
-        let mut messages = Vec::new();
-        for repo in &self.settings.repos {
-            let issues = match self.fetch_issues(repo).await {
-                Ok(issues) => issues,
-                Err(error) => {
-                    log::error!("Lecture des issues de {repo} impossible : {error:#}");
-                    continue; // On passe au dépôt suivant.
-                }
-            };
+        let issues = match self.search_issues().await {
+            Ok(issues) => issues,
+            Err(error) => {
+                log::error!("Recherche des issues GitHub impossible : {error:#}");
+                return Vec::new();
+            }
+        };
 
-            let mut last_seen = self.last_seen.lock().unwrap();
-            let previous = last_seen.get(repo).copied();
-            let (fresh, newest) = new_issues(issues, previous, &self.settings.username);
-            last_seen.insert(repo.clone(), newest);
-            messages.extend(fresh.iter().map(|issue| format_issue(repo, issue)));
+        let mut seen = self.seen.lock().unwrap();
+        let (fresh, now_seen) = new_issues(issues, seen.as_ref(), &self.settings.username);
+        if let Err(error) = save_seen(&self.settings.state_file, &now_seen) {
+            log::error!("Impossible d'enregistrer {} : {error:#}", self.settings.state_file.display());
         }
-        messages
+        *seen = Some(now_seen);
+        fresh.iter().map(format_issue).collect()
     }
 
-    /// Demande à GitHub les dernières issues (et pull requests) d'un dépôt.
-    async fn fetch_issues(&self, repo: &str) -> anyhow::Result<Vec<Issue>> {
-        let url = format!(
-            "https://api.github.com/repos/{repo}/issues?state=all&sort=created&direction=desc&per_page={PAR_PAGE}"
-        );
+    /// Demande à GitHub les issues récentes ouvertes par d'autres sur tes dépôts.
+    async fn search_issues(&self) -> anyhow::Result<Vec<Issue>> {
+        let me = &self.settings.username;
+        let since = (Utc::now() - Duration::days(FENETRE_JOURS)).format("%Y-%m-%d");
+        // is:issue = pas les pull requests ; -author:moi = pas mes propres issues.
+        let query = format!("user:{me} is:issue -author:{me} created:>={since}");
+
         let mut request = self
             .client
-            .get(url)
+            .get("https://api.github.com/search/issues")
+            .query(&[("q", query.as_str()), ("sort", "created"), ("order", "desc"), ("per_page", "100")])
             .header("User-Agent", "matheo-bot") // GitHub refuse les requêtes sans User-Agent.
             .header("Accept", "application/vnd.github+json")
             .header("X-GitHub-Api-Version", "2022-11-28");
@@ -104,35 +130,67 @@ impl GithubWatcher {
             request = request.bearer_auth(token);
         }
 
-        let issues = request.send().await?.error_for_status()?.json().await?;
-        Ok(issues)
+        let result: SearchResult = request.send().await?.error_for_status()?.json().await?;
+        Ok(result.items)
     }
 }
 
-/// Garde les issues plus récentes que `previous`, ouvertes par quelqu'un d'autre que `me`.
-/// Renvoie aussi le plus grand numéro vu, à retenir pour la prochaine fois.
-fn new_issues(issues: Vec<Issue>, previous: Option<u64>, me: &str) -> (Vec<Issue>, u64) {
-    let newest = issues
-        .iter()
-        .map(|issue| issue.number)
-        .max()
-        .unwrap_or(0)
-        .max(previous.unwrap_or(0));
+/// Relit les issues déjà vues. `None` si le fichier n'existe pas (premier lancement) ou est illisible.
+fn load_seen(path: &Path) -> Option<HashSet<u64>> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == ErrorKind::NotFound => return None,
+        Err(error) => {
+            log::warn!("Lecture de {} impossible, on repart de zéro : {error}", path.display());
+            return None;
+        }
+    };
+    match serde_json::from_str(&text) {
+        Ok(seen) => Some(seen),
+        Err(error) => {
+            log::warn!("{} est abîmé, on repart de zéro : {error}", path.display());
+            None
+        }
+    }
+}
+
+/// Enregistre les issues déjà vues, sous la forme d'une liste JSON : `[12, 34, 56]`.
+fn save_seen(path: &Path, seen: &HashSet<u64>) -> anyhow::Result<()> {
+    let mut ids: Vec<u64> = seen.iter().copied().collect();
+    ids.sort(); // Pour un fichier lisible et stable d'une fois sur l'autre.
+    std::fs::write(path, serde_json::to_string(&ids)?)?;
+    Ok(())
+}
+
+/// Garde les issues pas encore vues, ouvertes par une personne (ni toi, ni un bot).
+/// Renvoie aussi les identifiants à retenir pour la prochaine fois.
+fn new_issues(issues: Vec<Issue>, seen: Option<&HashSet<u64>>, me: &str) -> (Vec<Issue>, HashSet<u64>) {
+    // On ne garde que les identifiants de cette recherche : les plus anciennes sont
+    // sorties de la fenêtre et ne reviendront plus, inutile de s'en souvenir.
+    let now_seen: HashSet<u64> = issues.iter().map(|issue| issue.id).collect();
 
     // Premier passage : on se contente de mémoriser.
-    let Some(previous) = previous else {
-        return (Vec::new(), newest);
+    let Some(seen) = seen else {
+        return (Vec::new(), now_seen);
     };
 
     let mut fresh: Vec<Issue> = issues
         .into_iter()
-        .filter(|issue| issue.number > previous)
-        .filter(|issue| issue.pull_request.is_none())
+        .filter(|issue| !seen.contains(&issue.id))
         .filter(|issue| !issue.user.login.eq_ignore_ascii_case(me))
         .filter(|issue| issue.user.kind != "Bot")
         .collect();
-    fresh.sort_by_key(|issue| issue.number); // De la plus ancienne à la plus récente.
-    (fresh, newest)
+    // De la plus ancienne à la plus récente (les dates ISO se trient comme du texte).
+    fresh.sort_by(|a, b| a.created_at.cmp(&b.created_at));
+    (fresh, now_seen)
+}
+
+/// "https://api.github.com/repos/moi/projet" -> "moi/projet"
+fn repo_name(issue: &Issue) -> &str {
+    issue
+        .repository_url
+        .strip_prefix("https://api.github.com/repos/")
+        .unwrap_or(&issue.repository_url)
 }
 
 /// Une issue ressemble-t-elle à un rapport de bug ?
@@ -143,7 +201,8 @@ fn is_bug(issue: &Issue) -> bool {
 }
 
 /// Construit le texte envoyé sur Telegram.
-fn format_issue(repo: &str, issue: &Issue) -> String {
+fn format_issue(issue: &Issue) -> String {
+    let repo = repo_name(issue);
     let header = if is_bug(issue) {
         format!("🐛 Rapport de bug sur {repo}")
     } else {
@@ -166,74 +225,66 @@ fn format_issue(repo: &str, issue: &Issue) -> String {
 mod tests {
     use super::*;
 
-    /// Fabrique une issue comme GitHub la renverrait.
-    fn issue(number: u64, author: &str, kind: &str, labels: &[&str], is_pr: bool) -> Issue {
+    /// Fabrique une issue comme la recherche GitHub la renverrait.
+    fn issue(id: u64, author: &str, kind: &str, labels: &[&str]) -> Issue {
         let labels: Vec<_> = labels.iter().map(|name| serde_json::json!({ "name": name })).collect();
-        let mut json = serde_json::json!({
-            "number": number,
-            "title": format!("Issue {number}"),
-            "html_url": format!("https://github.com/moi/projet/issues/{number}"),
+        serde_json::from_value(serde_json::json!({
+            "id": id,
+            "number": id + 100,
+            "title": format!("Issue {id}"),
+            "html_url": format!("https://github.com/moi/projet/issues/{}", id + 100),
+            "repository_url": "https://api.github.com/repos/moi/projet",
+            "created_at": format!("2026-12-09T10:00:{id:02}Z"),
             "user": { "login": author, "type": kind },
             "labels": labels,
-        });
-        if is_pr {
-            json["pull_request"] = serde_json::json!({ "url": "..." });
-        }
-        serde_json::from_value(json).unwrap()
+        }))
+        .unwrap()
     }
 
-    fn numbers(issues: &[Issue]) -> Vec<u64> {
-        issues.iter().map(|issue| issue.number).collect()
+    fn ids(issues: &[Issue]) -> Vec<u64> {
+        issues.iter().map(|issue| issue.id).collect()
     }
 
     #[test]
     fn first_check_only_remembers() {
-        let issues = vec![issue(5, "alice", "User", &[], false), issue(3, "bob", "User", &[], false)];
-        let (fresh, newest) = new_issues(issues, None, "moi");
+        let issues = vec![issue(2, "alice", "User", &[]), issue(1, "bob", "User", &[])];
+        let (fresh, seen) = new_issues(issues, None, "moi");
         assert!(fresh.is_empty());
-        assert_eq!(newest, 5);
+        assert_eq!(seen, HashSet::from([1, 2]));
     }
 
     #[test]
-    fn keeps_only_new_issues_from_other_people() {
+    fn keeps_only_unseen_issues_from_people() {
         let issues = vec![
-            issue(9, "alice", "User", &[], false),            // gardée
-            issue(8, "Moi", "User", &[], false),              // c'est moi
-            issue(7, "dependabot[bot]", "Bot", &[], false),   // un bot
-            issue(6, "bob", "User", &[], true),               // une pull request
-            issue(5, "carol", "User", &[], false),            // gardée
-            issue(4, "dave", "User", &[], false),             // déjà vue
+            issue(6, "alice", "User", &[]),           // gardée
+            issue(5, "Moi", "User", &[]),             // c'est moi
+            issue(4, "dependabot[bot]", "Bot", &[]),  // un bot
+            issue(3, "carol", "User", &[]),           // gardée
+            issue(2, "dave", "User", &[]),            // déjà vue
         ];
-        let (fresh, newest) = new_issues(issues, Some(4), "moi");
-        assert_eq!(numbers(&fresh), vec![5, 9]);
-        assert_eq!(newest, 9);
-    }
-
-    #[test]
-    fn never_goes_backwards() {
-        // Si des issues ont été supprimées, on ne redescend pas.
-        let (fresh, newest) = new_issues(vec![issue(3, "alice", "User", &[], false)], Some(10), "moi");
-        assert!(fresh.is_empty());
-        assert_eq!(newest, 10);
+        let already_seen = HashSet::from([1, 2]);
+        let (fresh, seen) = new_issues(issues, Some(&already_seen), "moi");
+        assert_eq!(ids(&fresh), vec![3, 6]); // De la plus ancienne à la plus récente.
+        assert_eq!(seen, HashSet::from([2, 3, 4, 5, 6])); // La 1 est sortie de la fenêtre.
     }
 
     #[test]
     fn spots_bug_reports() {
-        assert!(is_bug(&issue(1, "alice", "User", &["Bug"], false)));
-        assert!(is_bug(&issue(1, "alice", "User", &["type: bug"], false)));
-        assert!(!is_bug(&issue(1, "alice", "User", &["enhancement"], false)));
+        assert!(is_bug(&issue(1, "alice", "User", &["Bug"])));
+        assert!(is_bug(&issue(1, "alice", "User", &["type: bug"])));
+        assert!(!is_bug(&issue(1, "alice", "User", &["enhancement"])));
 
-        let mut crash = issue(1, "alice", "User", &[], false);
+        let mut crash = issue(1, "alice", "User", &[]);
         crash.title = "Crash au démarrage".to_string();
         assert!(is_bug(&crash));
     }
 
     #[test]
     fn formats_message() {
-        let text = format_issue("moi/projet", &issue(12, "alice", "User", &["bug", "help wanted"], false));
+        let text = format_issue(&issue(12, "alice", "User", &["bug", "help wanted"]));
         assert_eq!(
             text,
-            "🐛 Rapport de bug sur moi/projet\n\n#12 Issue 12\npar @alice\n🏷 bug, help wanted\nhttps://github.com/moi/projet/issues/12"
+            "🐛 Rapport de bug sur moi/projet\n\n#112 Issue 12\npar @alice\n🏷 bug, help wanted\nhttps://github.com/moi/projet/issues/112"
         );
     }
 }
