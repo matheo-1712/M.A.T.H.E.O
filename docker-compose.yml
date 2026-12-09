@@ -1,0 +1,32 @@
+# Lancer sur le VPS : docker compose up -d --build
+services:
+  matheo:
+    build: .
+    image: matheo:latest
+    container_name: matheo
+    restart: unless-stopped   # Redémarre tout seul après un crash ou un reboot du VPS.
+
+    # Les secrets viennent du .env posé à côté de ce fichier (jamais copié dans l'image).
+    env_file: .env
+    environment:
+      # Dans un conteneur, l'API doit écouter sur toutes les interfaces,
+      # sinon elle reste injoignable depuis l'extérieur du conteneur.
+      API_ADDR: 0.0.0.0:3000
+
+    ports:
+      # L'API n'est accessible que depuis le VPS lui-même (ou un reverse proxy comme Nginx/Caddy).
+      # Pour l'ouvrir à Internet directement : "3000:3000".
+      - "127.0.0.1:3000:3000"
+
+    volumes:
+      # github_seen.json survit aux mises à jour et redémarrages du conteneur.
+      - matheo-data:/data
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"   # Évite que les logs remplissent le disque du VPS.
+        max-file: "3"
+
+volumes:
+  matheo-data:

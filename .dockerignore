@@ -1,0 +1,6 @@
+# Ce qui n'est pas envoyé à Docker pendant le build.
+/target
+.git
+.idea
+.env
+github_seen.json
