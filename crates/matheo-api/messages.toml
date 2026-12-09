@@ -1,0 +1,11 @@
+# Messages envoyés quand quelqu'un appelle POST /notify. Modifie-les librement, puis recompile.
+# Les {mots} entre accolades sont remplacés au moment de l'envoi.
+
+# Notification avec un titre. {title} et {message} : les champs du JSON reçu.
+with_title = """
+📬 {title}
+
+{message}"""
+
+# Notification sans titre.
+without_title = "📬 {message}"

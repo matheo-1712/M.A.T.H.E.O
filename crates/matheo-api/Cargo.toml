@@ -7,6 +7,7 @@ edition.workspace = true
 anyhow.workspace = true
 axum.workspace = true
 log.workspace = true
+matheo-messages.workspace = true
 matheo-telegram.workspace = true
 serde.workspace = true
 tokio.workspace = true

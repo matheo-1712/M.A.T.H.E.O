@@ -1,4 +1,7 @@
+use matheo_messages::fill;
 use teloxide::{prelude::*, utils::command::BotCommands};
+
+use crate::MESSAGES;
 
 /// Voici ce que je sais faire :
 #[derive(BotCommands, Clone)]
@@ -19,11 +22,12 @@ pub async fn reply(bot: Bot, msg: Message, cmd: Command, chat_id: ChatId) -> Res
     if chat_id != msg.chat.id {
         return Ok(()); // Ignore les messages qui ne viennent pas de toi.
     }
+    // Les textes viennent de messages.toml (sauf /help, généré depuis les commentaires ci-dessus).
     let text = match cmd {
-        Command::Start => "Salut ! Je suis M.A.T.H.E.O, ton assistant. Tape /help.".to_string(),
+        Command::Start => MESSAGES.start.clone(),
         Command::Help => Command::descriptions().to_string(),
-        Command::Ping => "Pong ! 🏓".to_string(),
-        Command::Id => format!("Ton chat_id est : {}", msg.chat.id),
+        Command::Ping => MESSAGES.ping.clone(),
+        Command::Id => fill(&MESSAGES.chat_id, &[("chat_id", &msg.chat.id)]),
     };
 
     crate::send_with_retry(&bot, msg.chat.id, &text).await

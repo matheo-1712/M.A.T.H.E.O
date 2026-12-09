@@ -6,16 +6,38 @@
 //! Cette crate ne connaît pas Telegram : elle renvoie seulement des textes prêts à envoyer.
 //! C'est le planificateur (`matheo-scheduler`) qui décide quand vérifier et où envoyer.
 //!
+//! Les textes envoyés sont dans `messages.toml`, à la racine de cette crate.
+//!
 //! Les issues déjà vues sont enregistrées dans un fichier : après un redémarrage,
 //! celles ouvertes pendant que le bot était éteint sont quand même envoyées.
 
 use std::collections::HashSet;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use chrono::{Duration, Utc};
+use matheo_messages::fill;
 use serde::Deserialize;
+
+/// Les textes des notifications, lus depuis `messages.toml` (à la racine de cette crate).
+#[derive(Deserialize)]
+struct Messages {
+    bug_header: String,
+    issue_header: String,
+    issue: String,
+    labels: String,
+    labels_separator: String,
+}
+
+static MESSAGES: LazyLock<Messages> =
+    LazyLock::new(|| matheo_messages::load("matheo-github", include_str!("../messages.toml")));
+
+/// Vérifie que `messages.toml` est valide. À appeler au démarrage : le bot s'arrête
+/// tout de suite avec une erreur claire plutôt qu'au premier message.
+pub fn check_messages() {
+    LazyLock::force(&MESSAGES);
+}
 
 /// Combien de jours en arrière on cherche. On repasse volontairement sur des issues
 /// déjà vues : la recherche GitHub met parfois une minute à voir une nouvelle issue,
@@ -200,22 +222,29 @@ fn is_bug(issue: &Issue) -> bool {
         || ["bug", "crash"].iter().any(|word| title.contains(word))
 }
 
-/// Construit le texte envoyé sur Telegram.
+/// Construit le texte envoyé sur Telegram, à partir de `messages.toml`.
 fn format_issue(issue: &Issue) -> String {
     let repo = repo_name(issue);
-    let header = if is_bug(issue) {
-        format!("🐛 Rapport de bug sur {repo}")
+    let header = if is_bug(issue) { &MESSAGES.bug_header } else { &MESSAGES.issue_header };
+
+    let labels = if issue.labels.is_empty() {
+        String::new()
     } else {
-        format!("🆕 Nouvelle issue sur {repo}")
+        let names: Vec<&str> = issue.labels.iter().map(|label| label.name.as_str()).collect();
+        fill(&MESSAGES.labels, &[("labels", &names.join(&MESSAGES.labels_separator))])
     };
 
-    let mut text = format!("{header}\n\n#{} {}\npar @{}", issue.number, issue.title, issue.user.login);
-    if !issue.labels.is_empty() {
-        let labels: Vec<&str> = issue.labels.iter().map(|label| label.name.as_str()).collect();
-        text.push_str(&format!("\n🏷 {}", labels.join(", ")));
-    }
-    text.push_str(&format!("\n{}", issue.html_url));
-    text
+    fill(
+        &MESSAGES.issue,
+        &[
+            ("header", &fill(header, &[("repo", &repo)])),
+            ("number", &issue.number),
+            ("title", &issue.title),
+            ("author", &issue.user.login),
+            ("labels", &labels),
+            ("url", &issue.html_url),
+        ],
+    )
 }
 
 /// -------------------

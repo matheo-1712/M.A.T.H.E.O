@@ -6,6 +6,24 @@ Assistant du quotidien en Rust qui parle sur Telegram, reçoit des infos via une
 cargo run
 ```
 
+## Modifier les messages
+
+Aucun texte envoyé sur Telegram n'est écrit dans le code : chaque crate a son fichier `messages.toml`.
+
+| Fichier | Messages |
+|---|---|
+| `crates/matheo/messages.toml` | Message de démarrage |
+| `crates/matheo-telegram/messages.toml` | Réponses à /start, /ping, /id |
+| `crates/matheo-api/messages.toml` | Notifications reçues via `POST /notify` |
+| `crates/matheo-scheduler/messages.toml` | Bonjour de 8h, erreur du bilan Modrinth |
+| `crates/matheo-github/messages.toml` | Nouvelles issues GitHub |
+| `crates/matheo-modrinth/messages.toml` | Bilan Modrinth quotidien (y compris noms des jours et des mois) |
+
+Les `{mots}` entre accolades sont remplacés au moment de l'envoi ; chaque fichier explique lesquels sont disponibles.
+Les fichiers sont inclus dans le programme à la compilation : après une modification, lance `cargo test` pour vérifier, puis recompile (`docker compose up -d --build` sur le VPS). Si un fichier est mal écrit, le bot refuse de démarrer et indique lequel.
+
+Seul le texte de `/help` reste dans le code : il est généré à partir des commentaires `///` de `crates/matheo-telegram/src/commands.rs`.
+
 ## Déployer sur un VPS avec Docker
 
 Sur le VPS (Docker et le plugin Compose installés) :

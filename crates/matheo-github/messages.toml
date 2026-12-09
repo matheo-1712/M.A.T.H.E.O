@@ -1,0 +1,24 @@
+# Textes des notifications GitHub. Modifie-les librement, puis recompile.
+# Les {mots} entre accolades sont remplacés au moment de l'envoi.
+# Texte sur plusieurs lignes : entre """ et """.
+
+# En-tête quand l'issue ressemble à un rapport de bug. {repo} : "pseudo/depot".
+bug_header = "🐛 Rapport de bug sur {repo}"
+
+# En-tête pour les autres issues.
+issue_header = "🆕 Nouvelle issue sur {repo}"
+
+# Le message complet.
+# {header} : un des deux en-têtes ci-dessus · {number} : numéro de l'issue · {title} : son titre
+# {author} : pseudo de l'auteur · {url} : lien vers l'issue
+# {labels} : la ligne "labels" ci-dessous (avec son retour à la ligne), ou rien si l'issue n'a pas de label
+issue = """
+{header}
+
+#{number} {title}
+par @{author}{labels}
+{url}"""
+
+# Ligne des labels. {labels} : les labels séparés par "labels_separator".
+labels = "\n🏷 {labels}"
+labels_separator = ", "

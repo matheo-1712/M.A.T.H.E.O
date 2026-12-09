@@ -7,9 +7,27 @@ use axum::{
     http::{HeaderMap, StatusCode},
     routing::post,
 };
+use matheo_messages::fill;
 use matheo_telegram::MessageManager;
 use serde::Deserialize;
 use std::net::SocketAddr;
+use std::sync::LazyLock;
+
+/// Les textes des notifications, lus depuis `messages.toml` (à la racine de cette crate).
+#[derive(Deserialize)]
+pub(crate) struct Messages {
+    with_title: String,
+    without_title: String,
+}
+
+pub(crate) static MESSAGES: LazyLock<Messages> =
+    LazyLock::new(|| matheo_messages::load("matheo-api", include_str!("../messages.toml")));
+
+/// Vérifie que `messages.toml` est valide. À appeler au démarrage : le bot s'arrête
+/// tout de suite avec une erreur claire plutôt qu'au premier message.
+pub fn check_messages() {
+    LazyLock::force(&MESSAGES);
+}
 
 /// Ce dont la route a besoin pour travailler. Partagé entre toutes les requêtes.
 #[derive(Clone)]
@@ -60,8 +78,8 @@ async fn notify(
 
     // 2. Construire le texte.
     let text = match notif.title {
-        Some(title) => format!("📬 {title}\n\n{}", notif.message),
-        None => format!("📬 {}", notif.message),
+        Some(title) => fill(&MESSAGES.with_title, &[("title", &title), ("message", &notif.message)]),
+        None => fill(&MESSAGES.without_title, &[("message", &notif.message)]),
     };
 
     // 3. L'envoyer sur Telegram.
@@ -95,6 +113,11 @@ mod tests {
     /// Un routeur de test, avec un faux token Telegram.
     fn app() -> Router {
         router(MessageManager::new("123:faux".to_string(), 1), "secret".to_string())
+    }
+
+    #[test]
+    fn messages_file_is_valid() {
+        check_messages();
     }
 
     #[tokio::test]

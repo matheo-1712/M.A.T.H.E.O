@@ -1,0 +1,14 @@
+[package]
+name = "matheo-modrinth"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+chrono.workspace = true
+chrono-tz.workspace = true
+log.workspace = true
+matheo-messages.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
