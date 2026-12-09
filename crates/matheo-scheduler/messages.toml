@@ -10,5 +10,9 @@ good_morning = "☀️ Bonjour ! Une nouvelle journée commence."
 # Quand le bilan Modrinth de 9h échoue. {error} : la raison.
 modrinth_error = "⚠️ Bilan Modrinth indisponible : {error}"
 
+# Quand le fichier github_seen.json vient d'être créé (premier lancement, ou fichier perdu).
+# {count} : le nombre d'issues déjà ouvertes, mémorisées sans être annoncées.
+github_init = "👀 Veille GitHub activée : {count} issue(s) déjà ouverte(s) mémorisée(s). Seules les nouvelles seront annoncées."
+
 # Quand le fichier github_seen.json n'a pas pu être créé au démarrage. {error} : la raison.
 github_init_error = "⚠️ Veille GitHub : initialisation impossible ({error}). Nouvel essai à la prochaine vérification."

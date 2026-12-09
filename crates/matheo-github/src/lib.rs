@@ -119,11 +119,14 @@ impl GithubWatcher {
     /// seules celles ouvertes ensuite seront notifiées. Si le fichier existe déjà, rien ne change.
     /// Échoue si GitHub est injoignable ou si le fichier ne peut pas être écrit (dossier
     /// en lecture seule, par exemple) : mieux vaut le savoir dès le démarrage.
-    pub async fn init(&self) -> anyhow::Result<()> {
+    ///
+    /// Renvoie `Some(nombre d'issues mémorisées)` si le fichier vient d'être créé,
+    /// `None` s'il existait déjà.
+    pub async fn init(&self) -> anyhow::Result<Option<usize>> {
         let path = &self.settings.state_file;
         if path.exists() {
             log::info!("{} trouvé : reprise des issues déjà vues", path.display());
-            return Ok(());
+            return Ok(None);
         }
 
         // Crée le dossier parent s'il manque (ex. "data/github_seen.json").
@@ -134,9 +137,10 @@ impl GithubWatcher {
         let issues = self.search_issues().await.context("lecture des issues existantes sur GitHub")?;
         let seen: HashSet<u64> = issues.iter().map(|issue| issue.id).collect();
         save_seen(path, &seen).with_context(|| format!("création de {}", path.display()))?;
-        log::info!("{} créé : {} issue(s) existante(s) mémorisée(s)", path.display(), seen.len());
+        let count = seen.len();
+        log::info!("{} créé : {count} issue(s) existante(s) mémorisée(s)", path.display());
         *self.seen.lock().unwrap() = Some(seen);
-        Ok(())
+        Ok(Some(count))
     }
 
     /// Cherche les nouvelles issues et renvoie un message pour chacune.

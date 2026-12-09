@@ -15,6 +15,7 @@ use tokio_cron_scheduler::{Job, JobScheduler};
 pub(crate) struct Messages {
     good_morning: String,
     modrinth_error: String,
+    github_init: String,
     github_init_error: String,
 }
 
@@ -40,12 +41,18 @@ pub async fn start(
     scheduler.add(good_morning(message_manager.clone())?).await?;
     if let Some(watcher) = github {
         // Initialisation : crée github_seen.json s'il n'existe pas encore.
-        if let Err(error) = watcher.init().await {
-            log::error!("Initialisation GitHub impossible : {error:#}");
-            let text = fill(&MESSAGES.github_init_error, &[("error", &format!("{error:#}"))]);
-            if let Err(error) = message_manager.send(&text).await {
-                log::error!("Alerte GitHub non envoyée : {error}");
+        let announce = match watcher.init().await {
+            Ok(None) => None, // Fichier déjà là : rien à signaler.
+            Ok(Some(count)) => Some(fill(&MESSAGES.github_init, &[("count", &count)])),
+            Err(error) => {
+                log::error!("Initialisation GitHub impossible : {error:#}");
+                Some(fill(&MESSAGES.github_init_error, &[("error", &format!("{error:#}"))]))
             }
+        };
+        if let Some(text) = announce
+            && let Err(error) = message_manager.send(&text).await
+        {
+            log::error!("Message d'initialisation GitHub non envoyé : {error}");
         }
         // Premier passage tout de suite : envoie les issues ouvertes pendant que le bot était éteint.
         send_github_news(&message_manager, &watcher).await;
