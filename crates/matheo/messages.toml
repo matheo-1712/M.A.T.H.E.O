@@ -1,0 +1,5 @@
+# Messages du programme principal. Modifie-les librement, puis recompile.
+# Les {mots} entre accolades sont remplacés au moment de l'envoi.
+
+# Envoyé au démarrage du bot. {version} : la version du workspace (Cargo.toml).
+online = "M.A.T.H.E.O est en ligne ! Version : {version}"
