@@ -7,5 +7,6 @@ edition.workspace = true
 anyhow.workspace = true
 chrono-tz.workspace = true
 log.workspace = true
+matheo-github.workspace = true
 matheo-telegram.workspace = true
 tokio-cron-scheduler.workspace = true
