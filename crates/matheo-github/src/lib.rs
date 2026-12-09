@@ -16,6 +16,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
 
+use anyhow::Context;
 use chrono::{Duration, Utc};
 use matheo_messages::fill;
 use serde::Deserialize;
@@ -110,6 +111,32 @@ impl GithubWatcher {
             settings: Arc::new(settings),
             seen: Arc::new(Mutex::new(seen)),
         }
+    }
+
+    /// À appeler une fois avant de lancer la tâche : crée le fichier des issues vues s'il n'existe pas.
+    ///
+    /// Il est rempli avec les issues déjà présentes sur GitHub, sans les envoyer :
+    /// seules celles ouvertes ensuite seront notifiées. Si le fichier existe déjà, rien ne change.
+    /// Échoue si GitHub est injoignable ou si le fichier ne peut pas être écrit (dossier
+    /// en lecture seule, par exemple) : mieux vaut le savoir dès le démarrage.
+    pub async fn init(&self) -> anyhow::Result<()> {
+        let path = &self.settings.state_file;
+        if path.exists() {
+            log::info!("{} trouvé : reprise des issues déjà vues", path.display());
+            return Ok(());
+        }
+
+        // Crée le dossier parent s'il manque (ex. "data/github_seen.json").
+        if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
+            std::fs::create_dir_all(dir).with_context(|| format!("création du dossier {}", dir.display()))?;
+        }
+
+        let issues = self.search_issues().await.context("lecture des issues existantes sur GitHub")?;
+        let seen: HashSet<u64> = issues.iter().map(|issue| issue.id).collect();
+        save_seen(path, &seen).with_context(|| format!("création de {}", path.display()))?;
+        log::info!("{} créé : {} issue(s) existante(s) mémorisée(s)", path.display(), seen.len());
+        *self.seen.lock().unwrap() = Some(seen);
+        Ok(())
     }
 
     /// Cherche les nouvelles issues et renvoie un message pour chacune.
@@ -310,10 +337,20 @@ mod tests {
 
     #[test]
     fn formats_message() {
-        let text = format_issue(&issue(12, "alice", "User", &["bug", "help wanted"]));
-        assert_eq!(
-            text,
-            "🐛 Rapport de bug sur moi/projet\n\n#112 Issue 12\npar @alice\n🏷 bug, help wanted\nhttps://github.com/moi/projet/issues/112"
-        );
+        // On vérifie le contenu, pas la formulation : messages.toml peut changer sans casser ce test.
+        let bug = format_issue(&issue(12, "alice", "User", &["bug", "help wanted"]));
+        for part in [
+            fill(&MESSAGES.bug_header, &[("repo", &"moi/projet")]).as_str(),
+            "112",
+            "Issue 12",
+            "alice",
+            "help wanted",
+            "https://github.com/moi/projet/issues/112",
+        ] {
+            assert!(bug.contains(part), "« {part} » absent de :\n{bug}");
+        }
+
+        let other = format_issue(&issue(13, "bob", "User", &[]));
+        assert!(other.contains(&fill(&MESSAGES.issue_header, &[("repo", &"moi/projet")])));
     }
 }

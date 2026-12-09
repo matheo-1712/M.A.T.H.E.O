@@ -350,49 +350,59 @@ mod tests {
         assert_eq!(lines[1].name, "Petit projet");
     }
 
+    // Ces tests vérifient le contenu (chiffres, noms, ordre), pas la formulation :
+    // on peut modifier messages.toml sans les casser.
+
+    /// Position de `part` dans `text`, ou échec du test s'il n'y est pas.
+    fn position(text: &str, part: &str) -> usize {
+        text.find(part).unwrap_or_else(|| panic!("« {part} » absent de :\n{text}"))
+    }
+
     #[test]
     fn formats_report() {
         let day = NaiveDate::from_ymd_opt(2026, 12, 8).unwrap();
-        assert_eq!(
-            format_report(day, &summarize(response()), true, 3),
-            "📊 Modrinth — mardi 8 décembre\n\n\
-             👁 1 240 vues\n📥 305 téléchargements\n💰 0,85 $\n\n\
-             🏆 Tes plus gros projets :\n\
-             1. Gros projet : 1 200 vues · 300 téléch. · 0,80 $\n\
-             2. Petit projet : 40 vues · 5 téléch. · 0,05 $"
-        );
+        let text = format_report(day, &summarize(response()), true, 3);
+        position(&text, "mardi 8 décembre");
+        // Totaux de la journée, tous projets confondus.
+        position(&text, "1 240");
+        position(&text, "305");
+        position(&text, "0,85 $");
+        // Le plus gros projet d'abord, avec ses propres chiffres.
+        let gros = position(&text, "Gros projet");
+        let petit = position(&text, "Petit projet");
+        assert!(gros < petit);
+        position(&text, "1 200");
+        position(&text, "0,80 $");
     }
 
     #[test]
     fn empty_day() {
         let day = NaiveDate::from_ymd_opt(2026, 12, 8).unwrap();
-        assert_eq!(
-            format_report(day, &[], true, 3),
-            "📊 Modrinth — mardi 8 décembre\n\n👁 0 vues\n📥 0 téléchargements\n💰 0,00 $"
-        );
+        let text = format_report(day, &[], true, 3);
+        position(&text, "0,00 $");
+        assert!(!text.contains(MESSAGES.top_header.trim()), "pas de classement sans projet");
     }
 
     #[test]
     fn report_without_revenue() {
         let day = NaiveDate::from_ymd_opt(2026, 12, 8).unwrap();
         let text = format_report(day, &summarize(response()), false, 3);
-        assert!(text.contains("revenus indisponibles"));
-        assert!(text.contains("1. Gros projet : 1 200 vues · 300 téléch.
-"));
-        assert!(!text.contains('$'));
+        position(&text, &MESSAGES.revenue_unavailable);
+        position(&text, "Gros projet");
+        assert!(!text.contains("0,80"), "aucun montant quand les revenus sont indisponibles");
     }
 
     #[test]
     fn shows_only_the_top_projects() {
         let day = NaiveDate::from_ymd_opt(2026, 12, 8).unwrap();
         let top_1 = format_report(day, &summarize(response()), true, 1);
-        assert!(top_1.contains("1. Gros projet"));
+        position(&top_1, "Gros projet");
         assert!(!top_1.contains("Petit projet"));
         // Les totaux comptent quand même tous les projets.
-        assert!(top_1.contains("👁 1 240 vues"));
+        position(&top_1, "1 240");
 
         let none = format_report(day, &summarize(response()), true, 0);
-        assert!(!none.contains("🏆"));
+        assert!(!none.contains(MESSAGES.top_header.trim()));
     }
 
     #[test]
