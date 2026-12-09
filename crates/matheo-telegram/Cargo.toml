@@ -7,3 +7,4 @@ edition.workspace = true
 anyhow.workspace = true
 log.workspace = true
 teloxide.workspace = true
+tokio.workspace = true

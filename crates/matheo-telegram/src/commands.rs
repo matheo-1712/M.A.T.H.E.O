@@ -26,6 +26,5 @@ pub async fn reply(bot: Bot, msg: Message, cmd: Command, chat_id: ChatId) -> Res
         Command::Id => format!("Ton chat_id est : {}", msg.chat.id),
     };
 
-    bot.send_message(msg.chat.id, text).await?;
-    Ok(())
+    crate::send_with_retry(&bot, msg.chat.id, &text).await
 }
