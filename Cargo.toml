@@ -15,17 +15,21 @@ edition = "2024"
 matheo-telegram = { path = "crates/matheo-telegram" }
 matheo-api = { path = "crates/matheo-api" }
 matheo-scheduler = { path = "crates/matheo-scheduler" }
+matheo-github = { path = "crates/matheo-github" }
 
 # ---------------------------
 # Bibliothèques externes
 # ---------------------------
 anyhow = "1.0.104"
 axum = "0.8.9"
+chrono = "0.4.45"
 chrono-tz = "0.10.4"
 dotenvy = "0.15.7"
 env_logger = "0.11.11"
 log = "0.4.35"
+reqwest = { version = "0.12.28", features = ["json"] }
 serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
 teloxide = { version = "0.17.0", features = ["macros"] }
 tokio = { version = "1.54.1", features = ["full"] }
 tokio-cron-scheduler = "0.15.1"
