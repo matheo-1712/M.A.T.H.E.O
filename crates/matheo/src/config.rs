@@ -1,6 +1,9 @@
 use anyhow::Context;
+use matheo_github::Settings as GithubSettings;
+use matheo_modrinth::{DEFAULT_TOP_PROJECTS, Settings as ModrinthSettings};
 use std::env;
 use std::net::SocketAddr;
+use std::path::PathBuf;
 
 /// Toute la configuration de l'assistant, lue depuis le fichier `.env`.
 pub struct Config {
@@ -8,6 +11,10 @@ pub struct Config {
     pub chat_id: i64,
     pub api_addr: SocketAddr,
     pub api_key: String,
+    /// `None` si GITHUB_USERNAME est vide : la surveillance GitHub est alors désactivée.
+    pub github: Option<GithubSettings>,
+    /// `None` si MODRINTH_TOKEN est vide : le bilan Modrinth est alors désactivé.
+    pub modrinth: Option<ModrinthSettings>,
 }
 
 impl Config {
@@ -35,11 +42,48 @@ impl Config {
 
         let api_key = env::var("API_KEY").context("API_KEY manque dans .env")?;
 
+        let github = github_from_env()?;
+        let modrinth = modrinth_from_env()?;
+
         Ok(Config {
             telegram_token,
             chat_id,
             api_addr,
             api_key,
+            github,
+            modrinth,
         })
     }
+}
+
+/// Lit la configuration GitHub. Sans GITHUB_USERNAME, la surveillance est désactivée.
+fn github_from_env() -> anyhow::Result<Option<GithubSettings>> {
+    let Some(username) = non_empty("GITHUB_USERNAME") else {
+        return Ok(None);
+    };
+    let token = non_empty("GITHUB_TOKEN");
+
+    Ok(Some(GithubSettings {
+        username,
+        token,
+        // Créé au premier lancement dans le dossier courant (/data avec Docker).
+        state_file: PathBuf::from("github_seen.json"),
+    }))
+}
+
+/// Lit la configuration Modrinth. Sans MODRINTH_TOKEN, le bilan est désactivé.
+fn modrinth_from_env() -> anyhow::Result<Option<ModrinthSettings>> {
+    let Some(token) = non_empty("MODRINTH_TOKEN") else {
+        return Ok(None);
+    };
+    let top_projects = match non_empty("MODRINTH_TOP_PROJECTS") {
+        Some(value) => value.parse().context("MODRINTH_TOP_PROJECTS doit être un nombre")?,
+        None => DEFAULT_TOP_PROJECTS,
+    };
+    Ok(Some(ModrinthSettings { token, top_projects }))
+}
+
+/// Lit une variable d'environnement. Une variable vide compte comme une variable absente.
+fn non_empty(name: &str) -> Option<String> {
+    env::var(name).ok().map(|value| value.trim().to_string()).filter(|value| !value.is_empty())
 }
