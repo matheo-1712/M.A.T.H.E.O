@@ -15,8 +15,8 @@ report = """
 
 revenue_unavailable = "revenus indisponibles : ajoute le droit « Read payouts » à ton token Modrinth"
 
-# Titre du classement (les \n\n laissent une ligne vide avant).
-top_header = "\n\nTes plus gros projets :"
+# Titre du classement : les projets avec le plus de vues + téléchargements ce jour-là (les \n\n laissent une ligne vide avant).
+top_header = "\n\nTes projets les plus actifs ce jour-là :"
 
 # Une ligne du classement. {rank} : 1, 2, 3… · {name} : nom du projet
 # {revenue} : "project_revenue" ci-dessous, ou rien si les revenus sont indisponibles

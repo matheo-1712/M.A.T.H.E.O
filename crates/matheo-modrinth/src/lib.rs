@@ -65,7 +65,7 @@ pub struct ModrinthStats {
 struct AnalyticsResponse {
     /// Une tranche de temps par élément ; on n'en demande qu'une (la journée entière).
     metrics: Vec<Vec<Entry>>,
-    /// Le nom et le total de téléchargements des projets cités dans `metrics`.
+    /// Le nom des projets cités dans `metrics`.
     #[serde(default)]
     projects: HashMap<String, Project>,
 }
@@ -102,9 +102,6 @@ impl Amount {
 #[derive(Deserialize)]
 struct Project {
     name: String,
-    /// Téléchargements depuis la création du projet : sert à repérer tes plus gros projets.
-    #[serde(default)]
-    downloads: u64,
 }
 
 /// Les chiffres d'une journée pour un projet (ou pour tous).
@@ -115,10 +112,16 @@ struct DayStats {
     revenue: f64,
 }
 
+impl DayStats {
+    /// Vues + téléchargements de la journée : c'est ce qui décide du classement.
+    fn activity(&self) -> u64 {
+        self.views + self.downloads
+    }
+}
+
 /// Une ligne du classement.
 struct ProjectLine {
     name: String,
-    total_downloads: u64,
     day: DayStats,
 }
 
@@ -210,7 +213,7 @@ fn paris_midnight(day: NaiveDate) -> DateTime<Utc> {
         .with_timezone(&Utc)
 }
 
-/// Additionne les chiffres de chaque projet et les trie du plus gros au plus petit.
+/// Additionne les chiffres de chaque projet et les trie du plus actif au moins actif ce jour-là.
 fn summarize(response: AnalyticsResponse) -> Vec<ProjectLine> {
     let mut days: HashMap<String, DayStats> = HashMap::new();
     for entry in response.metrics.into_iter().flatten() {
@@ -223,21 +226,18 @@ fn summarize(response: AnalyticsResponse) -> Vec<ProjectLine> {
     let mut lines: Vec<ProjectLine> = days
         .into_iter()
         .map(|(id, day)| {
-            let project = response.projects.get(&id);
-            ProjectLine {
-                name: project.map(|p| p.name.clone()).unwrap_or(id),
-                total_downloads: project.map(|p| p.downloads).unwrap_or(0),
-                day,
-            }
+            let name = response.projects.get(&id).map(|p| p.name.clone()).unwrap_or(id);
+            ProjectLine { name, day }
         })
         .collect();
-    // "Plus gros projet" = le plus de téléchargements depuis sa création.
-    lines.sort_by(|a, b| b.total_downloads.cmp(&a.total_downloads).then(a.name.cmp(&b.name)));
+    // Seule la journée compte, pas les totaux depuis la création du projet.
+    lines.sort_by(|a, b| b.day.activity().cmp(&a.day.activity()).then(a.name.cmp(&b.name)));
     lines
 }
 
 /// Construit le texte envoyé sur Telegram, à partir de `messages.toml`.
-/// `with_revenue` vaut `false` si Modrinth a refusé les revenus. Seuls les `top` plus gros projets sont détaillés.
+/// `with_revenue` vaut `false` si Modrinth a refusé les revenus. Seuls les `top` projets
+/// les plus actifs de la journée sont détaillés ; ceux sans vue ni téléchargement n'y figurent pas.
 fn format_report(day: NaiveDate, lines: &[ProjectLine], with_revenue: bool, top: usize) -> String {
     let m = &*MESSAGES;
     let total = DayStats {
@@ -247,9 +247,10 @@ fn format_report(day: NaiveDate, lines: &[ProjectLine], with_revenue: bool, top:
     };
 
     let mut ranking = String::new();
-    if !lines.is_empty() && top > 0 {
+    let active: Vec<&ProjectLine> = lines.iter().filter(|line| line.day.activity() > 0).take(top).collect();
+    if !active.is_empty() {
         ranking.push_str(&m.top_header);
-        for (rank, line) in lines.iter().take(top).enumerate() {
+        for (rank, line) in active.into_iter().enumerate() {
             let revenue = if with_revenue {
                 fill(&m.project_revenue, &[("revenue", &money(line.day.revenue))])
             } else {
@@ -342,12 +343,34 @@ mod tests {
     }
 
     #[test]
-    fn sums_metrics_per_project_biggest_first() {
+    fn sums_metrics_per_project_most_active_first() {
         let lines = summarize(response());
         assert_eq!(lines.len(), 2);
         assert_eq!(lines[0].name, "Gros projet");
         assert_eq!(lines[0].day, DayStats { views: 1200, downloads: 300, revenue: 0.80 });
         assert_eq!(lines[1].name, "Petit projet");
+    }
+
+    #[test]
+    fn ranks_by_activity_of_the_day_only() {
+        let response = serde_json::from_value(serde_json::json!({
+            "metrics": [[
+                { "source_project": "OLD", "views": 10, "downloads": 5 },
+                { "source_project": "NEW", "views": 90, "downloads": 20 },
+                { "source_project": "IDLE", "views": 0, "downloads": 0 },
+            ]],
+            // "downloads" ici = total depuis la création : il ne doit pas influencer le classement.
+            "projects": {
+                "OLD": { "name": "Ancien", "downloads": 50000 },
+                "NEW": { "name": "Nouveau", "downloads": 110 },
+                "IDLE": { "name": "Inactif", "downloads": 90000 },
+            },
+        }))
+        .unwrap();
+        let day = NaiveDate::from_ymd_opt(2026, 12, 8).unwrap();
+        let text = format_report(day, &summarize(response), true, 3);
+        assert!(position(&text, "Nouveau") < position(&text, "Ancien"));
+        assert!(!text.contains("Inactif"), "pas de projet sans activité ce jour-là");
     }
 
     // Ces tests vérifient le contenu (chiffres, noms, ordre), pas la formulation :
@@ -367,7 +390,7 @@ mod tests {
         position(&text, "1 240");
         position(&text, "305");
         position(&text, "0,85 $");
-        // Le plus gros projet d'abord, avec ses propres chiffres.
+        // Le projet le plus actif d'abord, avec ses propres chiffres.
         let gros = position(&text, "Gros projet");
         let petit = position(&text, "Petit projet");
         assert!(gros < petit);
