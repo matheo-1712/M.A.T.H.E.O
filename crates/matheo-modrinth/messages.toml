@@ -1,9 +1,10 @@
-# Textes du bilan Modrinth quotidien. Modifie-les librement, puis recompile.
+# Textes du bilan Modrinth (celui de 9h et la commande /modrinth). Modifie-les librement, puis recompile.
 # Les {mots} entre accolades sont remplacés au moment de l'envoi.
 # Texte sur plusieurs lignes : entre """ et """. "\n" = retour à la ligne.
 
 # Le message complet.
-# {date} : voir "date" plus bas · {views}, {downloads} : totaux de la journée, tous projets confondus
+# {date} : voir "date" (une journée) ou "period" (plusieurs jours) plus bas
+# {views}, {downloads} : totaux de la journée ou de la période, tous projets confondus
 # {revenue} : voir "money", ou "revenue_unavailable" si le token n'a pas le droit « Read payouts »
 # {top} : le classement (top_header puis une ligne "project" par projet), ou rien
 report = """
@@ -17,6 +18,8 @@ revenue_unavailable = "revenus indisponibles : ajoute le droit « Read payouts �
 
 # Titre du classement : les projets avec le plus de vues + téléchargements ce jour-là (les \n\n laissent une ligne vide avant).
 top_header = "\n\nTes projets les plus actifs ce jour-là :"
+# Le même titre quand le bilan couvre plusieurs jours.
+top_header_period = "\n\nTes projets les plus actifs sur la période :"
 
 # Une ligne du classement. {rank} : 1, 2, 3… · {name} : nom du projet
 # {revenue} : "project_revenue" ci-dessous, ou rien si les revenus sont indisponibles
@@ -28,6 +31,8 @@ money = "{amount} $"
 
 # La date du bilan, ex. "mardi 8 décembre".
 date = "{weekday} {day} {month}"
+# Quand le bilan couvre plusieurs jours. {start}, {end} : le premier et le dernier jour, au format "date".
+period = "du {start} au {end}"
 weekdays = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]
 months = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"]
 

@@ -6,6 +6,19 @@ Assistant du quotidien en Rust qui parle sur Telegram, reçoit des infos via une
 cargo run
 ```
 
+## Commandes Telegram
+
+| Commande | Réponse |
+|---|---|
+| `/help` | La liste des commandes |
+| `/ping` | Vérifie que le bot est réveillé |
+| `/id` | L'identifiant de la conversation |
+| `/modrinth` | Le bilan Modrinth d'hier |
+| `/modrinth 3` | Le bilan d'il y a 3 jours (de 1 à 365) |
+| `/modrinth semaine` | Le total des 7 derniers jours complets |
+
+`/modrinth` demande un `MODRINTH_TOKEN` dans le `.env`, comme le bilan automatique de 9h.
+
 ## Modifier les messages
 
 Aucun texte envoyé sur Telegram n'est écrit dans le code : chaque crate a son fichier `messages.toml`.
@@ -13,11 +26,11 @@ Aucun texte envoyé sur Telegram n'est écrit dans le code : chaque crate a son 
 | Fichier | Messages |
 |---|---|
 | `crates/matheo/messages.toml` | Message de démarrage |
-| `crates/matheo-telegram/messages.toml` | Réponses à /start, /ping, /id |
+| `crates/matheo-telegram/messages.toml` | Réponses à /start, /ping, /id, erreurs de /modrinth |
 | `crates/matheo-api/messages.toml` | Notifications reçues via `POST /notify` |
 | `crates/matheo-scheduler/messages.toml` | Bonjour de 8h, erreur du bilan Modrinth |
 | `crates/matheo-github/messages.toml` | Nouvelles issues GitHub |
-| `crates/matheo-modrinth/messages.toml` | Bilan Modrinth quotidien (y compris noms des jours et des mois) |
+| `crates/matheo-modrinth/messages.toml` | Bilan Modrinth, à 9h et avec /modrinth (y compris noms des jours et des mois) |
 
 Les `{mots}` entre accolades sont remplacés au moment de l'envoi ; chaque fichier explique lesquels sont disponibles.
 Les fichiers sont inclus dans le programme à la compilation : après une modification, lance `cargo test` pour vérifier, puis recompile (`docker compose up -d --build` sur le VPS). Si un fichier est mal écrit, le bot refuse de démarrer et indique lequel.

@@ -5,6 +5,7 @@ mod commands;
 use std::sync::LazyLock;
 use std::time::Duration;
 
+use matheo_modrinth::ModrinthStats;
 use serde::Deserialize;
 use teloxide::{prelude::*, RequestError};
 
@@ -14,6 +15,9 @@ pub(crate) struct Messages {
     start: String,
     ping: String,
     chat_id: String,
+    modrinth_disabled: String,
+    modrinth_error: String,
+    modrinth_usage: String,
 }
 
 pub(crate) static MESSAGES: LazyLock<Messages> =
@@ -54,11 +58,13 @@ impl MessageManager {
     }
 
     /// Écoute les commandes Telegram et y répond. Ne s'arrête qu'avec Ctrl+C.
-    pub async fn listen_for_commands(self) {
+    ///
+    /// `modrinth` vaut `None` s'il n'est pas configuré : /modrinth répond alors qu'il est désactivé.
+    pub async fn listen_for_commands(self, modrinth: Option<ModrinthStats>) {
         log::info!("En attente de messages Telegram…");
         let chat_id = self.chat_id;
         commands::Command::repl(self.bot, move |bot, msg, cmd| {
-            commands::reply(bot, msg, cmd, chat_id)
+            commands::reply(bot, msg, cmd, chat_id, modrinth.clone())
         })
         .await;
     }

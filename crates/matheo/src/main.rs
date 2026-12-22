@@ -50,8 +50,8 @@ async fn main() -> anyhow::Result<()> {
         log::info!("Bilan Modrinth quotidien activé (09:00)");
         ModrinthStats::new(settings)
     });
-    let _scheduler = matheo_scheduler::start(message_manager.clone(), github, modrinth).await?;
-    message_manager.listen_for_commands().await;
+    let _scheduler = matheo_scheduler::start(message_manager.clone(), github, modrinth.clone()).await?;
+    message_manager.listen_for_commands(modrinth).await;
     // -------------------------
     Ok(())
 }

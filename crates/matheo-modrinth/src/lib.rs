@@ -1,4 +1,4 @@
-//! Le bilan quotidien de tes projets Modrinth : vues, téléchargements et revenus de la veille.
+//! Le bilan de tes projets Modrinth : vues, téléchargements et revenus d'une journée ou de plusieurs.
 //!
 //! Une seule requête à l'API d'analytics de Modrinth (`POST /v3/analytics`) suffit.
 //! Elle demande un token personnel avec les droits « Read analytics » et « Read payouts ».
@@ -20,10 +20,12 @@ struct Messages {
     report: String,
     revenue_unavailable: String,
     top_header: String,
+    top_header_period: String,
     project: String,
     project_revenue: String,
     money: String,
     date: String,
+    period: String,
     /// Exactement 7 noms (lundi en premier) : sinon le fichier est refusé au démarrage.
     weekdays: [String; 7],
     /// Exactement 12 noms (janvier en premier).
@@ -141,18 +143,28 @@ impl ModrinthStats {
 
     /// Construit le bilan d'il y a `days_ago` jours : 1 = hier, 2 = avant-hier…
     pub async fn report_days_ago(&self, days_ago: u64) -> anyhow::Result<String> {
-        let today = Utc::now().with_timezone(&Paris).date_naive();
-        let day = today - Days::new(days_ago);
-        let (start, end) = (paris_midnight(day), paris_midnight(day + Days::new(1)));
+        let day = paris_today() - Days::new(days_ago);
+        self.report_between(day, day).await
+    }
+
+    /// Construit le bilan cumulé des `days` derniers jours complets : 7 = d'il y a 7 jours à hier.
+    pub async fn report_last_days(&self, days: u64) -> anyhow::Result<String> {
+        let today = paris_today();
+        self.report_between(today - Days::new(days), today - Days::new(1)).await
+    }
+
+    /// Construit le bilan du jour `first` au jour `last`, tous les deux compris.
+    async fn report_between(&self, first: NaiveDate, last: NaiveDate) -> anyhow::Result<String> {
+        let (start, end) = (paris_midnight(first), paris_midnight(last + Days::new(1)));
 
         // Sans le droit « Read payouts », Modrinth refuse toute la requête dès qu'on demande
         // les revenus : on réessaie alors sans eux, pour avoir au moins les vues et téléchargements.
         if let Some(response) = self.fetch(start, end, true).await? {
-            return Ok(format_report(day, &summarize(response), true, self.top_projects));
+            return Ok(format_report(first, last, &summarize(response), true, self.top_projects));
         }
         log::warn!("Token Modrinth sans le droit « Read payouts » : bilan sans les revenus");
         match self.fetch(start, end, false).await? {
-            Some(response) => Ok(format_report(day, &summarize(response), false, self.top_projects)),
+            Some(response) => Ok(format_report(first, last, &summarize(response), false, self.top_projects)),
             None => anyhow::bail!("Modrinth refuse le token : vérifie MODRINTH_TOKEN et son droit « Read analytics »"),
         }
     }
@@ -203,6 +215,11 @@ impl ModrinthStats {
     }
 }
 
+/// La date d'aujourd'hui à Paris.
+fn paris_today() -> NaiveDate {
+    Utc::now().with_timezone(&Paris).date_naive()
+}
+
 /// Minuit (heure de Paris) au début de `day`, converti en UTC pour l'API.
 fn paris_midnight(day: NaiveDate) -> DateTime<Utc> {
     let midnight = day.and_hms_opt(0, 0, 0).expect("minuit existe toujours");
@@ -236,9 +253,10 @@ fn summarize(response: AnalyticsResponse) -> Vec<ProjectLine> {
 }
 
 /// Construit le texte envoyé sur Telegram, à partir de `messages.toml`.
+/// Le bilan va du jour `first` au jour `last` (identiques pour une seule journée).
 /// `with_revenue` vaut `false` si Modrinth a refusé les revenus. Seuls les `top` projets
-/// les plus actifs de la journée sont détaillés ; ceux sans vue ni téléchargement n'y figurent pas.
-fn format_report(day: NaiveDate, lines: &[ProjectLine], with_revenue: bool, top: usize) -> String {
+/// les plus actifs sont détaillés ; ceux sans vue ni téléchargement n'y figurent pas.
+fn format_report(first: NaiveDate, last: NaiveDate, lines: &[ProjectLine], with_revenue: bool, top: usize) -> String {
     let m = &*MESSAGES;
     let total = DayStats {
         views: lines.iter().map(|line| line.day.views).sum(),
@@ -249,7 +267,7 @@ fn format_report(day: NaiveDate, lines: &[ProjectLine], with_revenue: bool, top:
     let mut ranking = String::new();
     let active: Vec<&ProjectLine> = lines.iter().filter(|line| line.day.activity() > 0).take(top).collect();
     if !active.is_empty() {
-        ranking.push_str(&m.top_header);
+        ranking.push_str(if first == last { &m.top_header } else { &m.top_header_period });
         for (rank, line) in active.into_iter().enumerate() {
             let revenue = if with_revenue {
                 fill(&m.project_revenue, &[("revenue", &money(line.day.revenue))])
@@ -269,11 +287,16 @@ fn format_report(day: NaiveDate, lines: &[ProjectLine], with_revenue: bool, top:
         }
     }
 
+    let date = if first == last {
+        format_date(first)
+    } else {
+        fill(&m.period, &[("start", &format_date(first)), ("end", &format_date(last))])
+    };
     let revenue = if with_revenue { money(total.revenue) } else { m.revenue_unavailable.clone() };
     fill(
         &m.report,
         &[
-            ("date", &format_date(day)),
+            ("date", &date),
             ("views", &thousands(total.views)),
             ("downloads", &thousands(total.downloads)),
             ("revenue", &revenue),
@@ -368,7 +391,7 @@ mod tests {
         }))
         .unwrap();
         let day = NaiveDate::from_ymd_opt(2026, 12, 8).unwrap();
-        let text = format_report(day, &summarize(response), true, 3);
+        let text = format_report(day, day, &summarize(response), true, 3);
         assert!(position(&text, "Nouveau") < position(&text, "Ancien"));
         assert!(!text.contains("Inactif"), "pas de projet sans activité ce jour-là");
     }
@@ -384,7 +407,7 @@ mod tests {
     #[test]
     fn formats_report() {
         let day = NaiveDate::from_ymd_opt(2026, 12, 8).unwrap();
-        let text = format_report(day, &summarize(response()), true, 3);
+        let text = format_report(day, day, &summarize(response()), true, 3);
         position(&text, "mardi 8 décembre");
         // Totaux de la journée, tous projets confondus.
         position(&text, "1 240");
@@ -399,9 +422,19 @@ mod tests {
     }
 
     #[test]
+    fn formats_report_over_several_days() {
+        let first = NaiveDate::from_ymd_opt(2026, 11, 30).unwrap();
+        let last = NaiveDate::from_ymd_opt(2026, 12, 6).unwrap();
+        let text = format_report(first, last, &summarize(response()), true, 3);
+        assert!(position(&text, "lundi 30 novembre") < position(&text, "dimanche 6 décembre"));
+        position(&text, MESSAGES.top_header_period.trim());
+        position(&text, "1 240");
+    }
+
+    #[test]
     fn empty_day() {
         let day = NaiveDate::from_ymd_opt(2026, 12, 8).unwrap();
-        let text = format_report(day, &[], true, 3);
+        let text = format_report(day, day, &[], true, 3);
         position(&text, "0,00 $");
         assert!(!text.contains(MESSAGES.top_header.trim()), "pas de classement sans projet");
     }
@@ -409,7 +442,7 @@ mod tests {
     #[test]
     fn report_without_revenue() {
         let day = NaiveDate::from_ymd_opt(2026, 12, 8).unwrap();
-        let text = format_report(day, &summarize(response()), false, 3);
+        let text = format_report(day, day, &summarize(response()), false, 3);
         position(&text, &MESSAGES.revenue_unavailable);
         position(&text, "Gros projet");
         assert!(!text.contains("0,80"), "aucun montant quand les revenus sont indisponibles");
@@ -418,13 +451,13 @@ mod tests {
     #[test]
     fn shows_only_the_top_projects() {
         let day = NaiveDate::from_ymd_opt(2026, 12, 8).unwrap();
-        let top_1 = format_report(day, &summarize(response()), true, 1);
+        let top_1 = format_report(day, day, &summarize(response()), true, 1);
         position(&top_1, "Gros projet");
         assert!(!top_1.contains("Petit projet"));
         // Les totaux comptent quand même tous les projets.
         position(&top_1, "1 240");
 
-        let none = format_report(day, &summarize(response()), true, 0);
+        let none = format_report(day, day, &summarize(response()), true, 0);
         assert!(!none.contains(MESSAGES.top_header.trim()));
     }
 
