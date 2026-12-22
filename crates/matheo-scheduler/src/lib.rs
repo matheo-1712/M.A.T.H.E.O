@@ -13,7 +13,6 @@ use tokio_cron_scheduler::{Job, JobScheduler};
 /// Les textes des tâches planifiées, lus depuis `messages.toml` (à la racine de cette crate).
 #[derive(Deserialize)]
 pub(crate) struct Messages {
-    good_morning: String,
     modrinth_error: String,
     github_init: String,
     github_init_error: String,
@@ -37,8 +36,6 @@ pub async fn start(
     modrinth: Option<ModrinthStats>,
 ) -> anyhow::Result<JobScheduler> {
     let scheduler = JobScheduler::new().await?;
-
-    scheduler.add(good_morning(message_manager.clone())?).await?;
     if let Some(watcher) = github {
         // Initialisation : crée github_seen.json s'il n'existe pas encore.
         let announce = match watcher.init().await {
@@ -64,21 +61,6 @@ pub async fn start(
 
     scheduler.start().await?;
     Ok(scheduler)
-}
-
-/// Tous les jours à 08:00 : un petit bonjour.
-fn good_morning(message_manager: MessageManager) -> anyhow::Result<Job> {
-    // Format : seconde minute heure jour-du-mois mois jour-de-la-semaine
-    // "0 0 8 * * *" = tous les jours à 08:00:00 (heure de Paris).
-    let job = Job::new_async_tz("0 0 8 * * *", Paris, move |_id, _scheduler| {
-        let message_manager = message_manager.clone();
-        Box::pin(async move {
-            if let Err(error) = message_manager.send(&MESSAGES.good_morning).await {
-                log::error!("Message du matin non envoyé : {error}");
-            }
-        })
-    })?;
-    Ok(job)
 }
 
 /// Toutes les 10 minutes : les nouvelles issues ouvertes par d'autres sur tes dépôts.
