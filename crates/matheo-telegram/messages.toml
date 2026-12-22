@@ -12,3 +12,15 @@ ping = "Pong ! 🏓"
 
 # /id — {chat_id} : l'identifiant de la conversation.
 chat_id = "Ton chat_id est : {chat_id}"
+
+# /modrinth — le bilan lui-même est dans crates/matheo-modrinth/messages.toml.
+# Quand MODRINTH_TOKEN est vide dans le .env.
+modrinth_disabled = "Le bilan Modrinth est désactivé : ajoute MODRINTH_TOKEN dans le .env."
+# Quand Modrinth ne répond pas ou refuse la demande. {error} : la raison.
+modrinth_error = "⚠️ Bilan Modrinth indisponible : {error}"
+# Quand ce qui suit /modrinth n'est pas compris. {max_days} : le nombre de jours maximum.
+modrinth_usage = """
+Je n'ai pas compris. Essaie :
+/modrinth : le bilan d'hier
+/modrinth 3 : le bilan d'il y a 3 jours (de 1 à {max_days})
+/modrinth semaine : le total des 7 derniers jours"""

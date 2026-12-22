@@ -1290,6 +1290,7 @@ dependencies = [
  "anyhow",
  "log",
  "matheo-messages",
+ "matheo-modrinth",
  "serde",
  "teloxide",
  "tokio",

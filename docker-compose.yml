@@ -19,7 +19,7 @@ services:
       - "127.0.0.1:3000:3000"
 
     volumes:
-      # github_seen.json survit aux mises à jour et redémarrages du conteneur.
+      # github_seen.json et modrinth_status.json survivent aux mises à jour et redémarrages du conteneur.
       - matheo-data:/data
 
     logging:

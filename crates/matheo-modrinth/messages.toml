@@ -1,9 +1,10 @@
-# Textes du bilan Modrinth quotidien. Modifie-les librement, puis recompile.
+# Textes du bilan Modrinth (celui de 9h et la commande /modrinth) et de l'alerte de validation. Modifie-les librement, puis recompile.
 # Les {mots} entre accolades sont remplacés au moment de l'envoi.
 # Texte sur plusieurs lignes : entre """ et """. "\n" = retour à la ligne.
 
 # Le message complet.
-# {date} : voir "date" plus bas · {views}, {downloads} : totaux de la journée, tous projets confondus
+# {date} : voir "date" (une journée) ou "period" (plusieurs jours) plus bas
+# {views}, {downloads} : totaux de la journée ou de la période, tous projets confondus
 # {revenue} : voir "money", ou "revenue_unavailable" si le token n'a pas le droit « Read payouts »
 # {top} : le classement (top_header puis une ligne "project" par projet), ou rien
 report = """
@@ -17,6 +18,8 @@ revenue_unavailable = "revenus indisponibles : ajoute le droit « Read payouts �
 
 # Titre du classement : les projets avec le plus de vues + téléchargements ce jour-là (les \n\n laissent une ligne vide avant).
 top_header = "\n\nTes projets les plus actifs ce jour-là :"
+# Le même titre quand le bilan couvre plusieurs jours.
+top_header_period = "\n\nTes projets les plus actifs sur la période :"
 
 # Une ligne du classement. {rank} : 1, 2, 3… · {name} : nom du projet
 # {revenue} : "project_revenue" ci-dessous, ou rien si les revenus sont indisponibles
@@ -28,9 +31,29 @@ money = "{amount} $"
 
 # La date du bilan, ex. "mardi 8 décembre".
 date = "{weekday} {day} {month}"
+# Quand le bilan couvre plusieurs jours. {start}, {end} : le premier et le dernier jour, au format "date".
+period = "du {start} au {end}"
 weekdays = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]
 months = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"]
 
 # Séparateurs des nombres : 1 234 567 et 0,08.
 thousands_separator = " "
 decimal_separator = ","
+
+# Quand les modérateurs de Modrinth ont pris une décision sur un projet.
+# {name} : nom du projet · {url} : sa page · {delay} : "status_delay" ci-dessous, ou rien si la date d'envoi est inconnue
+status_approved = """
+✅ {name} est validé sur Modrinth{delay} !
+{url}"""
+status_rejected = """
+❌ {name} a été refusé par Modrinth{delay}. La raison est dans le message des modérateurs :
+{url}"""
+# « Retenu » : le projet n'apparaît plus dans la recherche Modrinth.
+status_withheld = """
+⚠️ {name} a été retenu par Modrinth{delay}. La raison est dans le message des modérateurs :
+{url}"""
+
+# Le temps passé en attente. {duration} : "duration_days" à partir de 48 heures, sinon "duration_hours".
+status_delay = " après {duration} d'attente"
+duration_days = "{count} j"
+duration_hours = "{count} h"

@@ -3,3 +3,5 @@
 .idea/
 # Les issues GitHub déjà vues (propres à ta machine).
 github_seen.json
+# Le dernier statut connu de tes projets Modrinth.
+modrinth_status.json
