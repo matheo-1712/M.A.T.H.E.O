@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 
 use matheo_github::GithubWatcher;
 use matheo_messages::fill;
-use matheo_modrinth::ModrinthStats;
+use matheo_modrinth::{ModrinthStats, ModrinthWatcher};
 use matheo_telegram::MessageManager;
 use serde::Deserialize;
 use tokio_cron_scheduler::{Job, JobScheduler};
@@ -16,6 +16,8 @@ pub(crate) struct Messages {
     modrinth_error: String,
     github_init: String,
     github_init_error: String,
+    modrinth_init: String,
+    modrinth_init_error: String,
 }
 
 pub(crate) static MESSAGES: LazyLock<Messages> =
@@ -29,11 +31,12 @@ pub fn check_messages() {
 
 /// Crée le planificateur, y ajoute les tâches et le démarre.
 ///
-/// `github` et `modrinth` valent `None` s'ils ne sont pas configurés dans le `.env`.
+/// `github`, `modrinth` et `modrinth_watcher` valent `None` s'ils ne sont pas configurés dans le `.env`.
 pub async fn start(
     message_manager: MessageManager,
     github: Option<GithubWatcher>,
     modrinth: Option<ModrinthStats>,
+    modrinth_watcher: Option<ModrinthWatcher>,
 ) -> anyhow::Result<JobScheduler> {
     let scheduler = JobScheduler::new().await?;
     if let Some(watcher) = github {
@@ -54,6 +57,26 @@ pub async fn start(
         // Premier passage tout de suite : envoie les issues ouvertes pendant que le bot était éteint.
         send_github_news(&message_manager, &watcher).await;
         scheduler.add(github_issues(message_manager.clone(), watcher)?).await?;
+    }
+    if let Some(watcher) = modrinth_watcher {
+        // Même principe que GitHub : on mémorise d'abord, on n'annonce que les changements.
+        let announce = match watcher.init().await {
+            Ok(None) => None,
+            Ok(Some(summary)) => {
+                Some(fill(&MESSAGES.modrinth_init, &[("count", &summary.count), ("pending", &summary.pending)]))
+            }
+            Err(error) => {
+                log::error!("Initialisation du suivi Modrinth impossible : {error:#}");
+                Some(fill(&MESSAGES.modrinth_init_error, &[("error", &format!("{error:#}"))]))
+            }
+        };
+        if let Some(text) = announce
+            && let Err(error) = message_manager.send(&text).await
+        {
+            log::error!("Message d'initialisation Modrinth non envoyé : {error}");
+        }
+        send_modrinth_news(&message_manager, &watcher).await;
+        scheduler.add(modrinth_status(message_manager.clone(), watcher)?).await?;
     }
     if let Some(stats) = modrinth {
         scheduler.add(modrinth_report(message_manager, stats)?).await?;
@@ -79,6 +102,27 @@ async fn send_github_news(message_manager: &MessageManager, watcher: &GithubWatc
     for text in watcher.check().await {
         if let Err(error) = message_manager.send(&text).await {
             log::error!("Notification GitHub non envoyée : {error}");
+        }
+    }
+}
+
+/// Toutes les 10 minutes : les projets validés, refusés ou retenus par Modrinth.
+fn modrinth_status(message_manager: MessageManager, watcher: ModrinthWatcher) -> anyhow::Result<Job> {
+    let job = Job::new_async_tz("0 */10 * * * *", Paris, move |_id, _scheduler| {
+        let message_manager = message_manager.clone();
+        let watcher = watcher.clone();
+        Box::pin(async move { send_modrinth_news(&message_manager, &watcher).await })
+    })?;
+    Ok(job)
+}
+
+/// Vérifie Modrinth et envoie un message Telegram par décision. Une décision dont l'envoi
+/// échoue n'est pas confirmée : elle sera renvoyée à la prochaine vérification.
+async fn send_modrinth_news(message_manager: &MessageManager, watcher: &ModrinthWatcher) {
+    for change in watcher.check().await {
+        match message_manager.send(&change.text).await {
+            Ok(()) => watcher.confirm(change),
+            Err(error) => log::error!("Alerte de validation Modrinth non envoyée : {error}"),
         }
     }
 }

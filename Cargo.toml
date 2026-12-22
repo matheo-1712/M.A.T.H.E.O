@@ -24,7 +24,7 @@ matheo-messages = { path = "crates/matheo-messages" }
 # ---------------------------
 anyhow = "1.0.104"
 axum = "0.8.9"
-chrono = "0.4.45"
+chrono = { version = "0.4.45", features = ["serde"] }
 chrono-tz = "0.10.4"
 dotenvy = "0.15.7"
 env_logger = "0.11.11"

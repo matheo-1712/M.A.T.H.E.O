@@ -1,10 +1,13 @@
 //! Le bilan de tes projets Modrinth : vues, téléchargements et revenus d'une journée ou de plusieurs.
+//! Le suivi de leur validation par les modérateurs est dans `status.rs`.
 //!
 //! Une seule requête à l'API d'analytics de Modrinth (`POST /v3/analytics`) suffit.
 //! Elle demande un token personnel avec les droits « Read analytics » et « Read payouts ».
 //!
 //! Comme `matheo-github`, cette crate ne connaît pas Telegram : elle renvoie un texte prêt à envoyer.
-//! Les textes du bilan sont dans `messages.toml`, à la racine de cette crate.
+//! Les textes sont dans `messages.toml`, à la racine de cette crate.
+
+mod status;
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -14,7 +17,9 @@ use chrono_tz::Europe::Paris;
 use matheo_messages::fill;
 use serde::Deserialize;
 
-/// Les textes du bilan, lus depuis `messages.toml` (à la racine de cette crate).
+pub use status::{InitSummary, ModrinthWatcher, StatusChange, WatcherSettings};
+
+/// Les textes du bilan et du suivi, lus depuis `messages.toml` (à la racine de cette crate).
 #[derive(Deserialize)]
 struct Messages {
     report: String,
@@ -32,6 +37,12 @@ struct Messages {
     months: [String; 12],
     thousands_separator: String,
     decimal_separator: String,
+    status_approved: String,
+    status_rejected: String,
+    status_withheld: String,
+    status_delay: String,
+    duration_days: String,
+    duration_hours: String,
 }
 
 static MESSAGES: LazyLock<Messages> =

@@ -4,7 +4,7 @@ use std::sync::LazyLock;
 
 use matheo_github::GithubWatcher;
 use matheo_messages::fill;
-use matheo_modrinth::ModrinthStats;
+use matheo_modrinth::{ModrinthStats, ModrinthWatcher};
 use matheo_telegram::MessageManager;
 use serde::Deserialize;
 
@@ -50,7 +50,12 @@ async fn main() -> anyhow::Result<()> {
         log::info!("Bilan Modrinth quotidien activé (09:00)");
         ModrinthStats::new(settings)
     });
-    let _scheduler = matheo_scheduler::start(message_manager.clone(), github, modrinth.clone()).await?;
+    let modrinth_watcher = config.modrinth_watcher.map(|settings| {
+        log::info!("Suivi de la validation des projets Modrinth de {}", settings.username);
+        ModrinthWatcher::new(settings)
+    });
+    let _scheduler =
+        matheo_scheduler::start(message_manager.clone(), github, modrinth.clone(), modrinth_watcher).await?;
     message_manager.listen_for_commands(modrinth).await;
     // -------------------------
     Ok(())

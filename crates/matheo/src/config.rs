@@ -1,6 +1,6 @@
 use anyhow::Context;
 use matheo_github::Settings as GithubSettings;
-use matheo_modrinth::{DEFAULT_TOP_PROJECTS, Settings as ModrinthSettings};
+use matheo_modrinth::{DEFAULT_TOP_PROJECTS, Settings as ModrinthSettings, WatcherSettings};
 use std::env;
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -15,6 +15,8 @@ pub struct Config {
     pub github: Option<GithubSettings>,
     /// `None` si MODRINTH_TOKEN est vide : le bilan Modrinth est alors désactivé.
     pub modrinth: Option<ModrinthSettings>,
+    /// `None` si MODRINTH_TOKEN ou MODRINTH_USERNAME est vide : l'alerte de validation est alors désactivée.
+    pub modrinth_watcher: Option<WatcherSettings>,
 }
 
 impl Config {
@@ -44,6 +46,7 @@ impl Config {
 
         let github = github_from_env()?;
         let modrinth = modrinth_from_env()?;
+        let modrinth_watcher = modrinth_watcher_from_env();
 
         Ok(Config {
             telegram_token,
@@ -52,6 +55,7 @@ impl Config {
             api_key,
             github,
             modrinth,
+            modrinth_watcher,
         })
     }
 }
@@ -81,6 +85,16 @@ fn modrinth_from_env() -> anyhow::Result<Option<ModrinthSettings>> {
         None => DEFAULT_TOP_PROJECTS,
     };
     Ok(Some(ModrinthSettings { token, top_projects }))
+}
+
+/// Lit la configuration de l'alerte de validation Modrinth. Il faut le token et le pseudo.
+fn modrinth_watcher_from_env() -> Option<WatcherSettings> {
+    Some(WatcherSettings {
+        token: non_empty("MODRINTH_TOKEN")?,
+        username: non_empty("MODRINTH_USERNAME")?,
+        // Créé au premier lancement dans le dossier courant (/data avec Docker).
+        state_file: PathBuf::from("modrinth_status.json"),
+    })
 }
 
 /// Lit une variable d'environnement. Une variable vide compte comme une variable absente.

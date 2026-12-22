@@ -1,4 +1,4 @@
-# Textes du bilan Modrinth (celui de 9h et la commande /modrinth). Modifie-les librement, puis recompile.
+# Textes du bilan Modrinth (celui de 9h et la commande /modrinth) et de l'alerte de validation. Modifie-les librement, puis recompile.
 # Les {mots} entre accolades sont remplacés au moment de l'envoi.
 # Texte sur plusieurs lignes : entre """ et """. "\n" = retour à la ligne.
 
@@ -39,3 +39,21 @@ months = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "ao�
 # Séparateurs des nombres : 1 234 567 et 0,08.
 thousands_separator = " "
 decimal_separator = ","
+
+# Quand les modérateurs de Modrinth ont pris une décision sur un projet.
+# {name} : nom du projet · {url} : sa page · {delay} : "status_delay" ci-dessous, ou rien si la date d'envoi est inconnue
+status_approved = """
+✅ {name} est validé sur Modrinth{delay} !
+{url}"""
+status_rejected = """
+❌ {name} a été refusé par Modrinth{delay}. La raison est dans le message des modérateurs :
+{url}"""
+# « Retenu » : le projet n'apparaît plus dans la recherche Modrinth.
+status_withheld = """
+⚠️ {name} a été retenu par Modrinth{delay}. La raison est dans le message des modérateurs :
+{url}"""
+
+# Le temps passé en attente. {duration} : "duration_days" à partir de 48 heures, sinon "duration_hours".
+status_delay = " après {duration} d'attente"
+duration_days = "{count} j"
+duration_hours = "{count} h"

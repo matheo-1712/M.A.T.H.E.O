@@ -13,3 +13,10 @@ github_init = "Veille GitHub activée : {count} issue(s) déjà ouverte(s) mémo
 
 # Quand le fichier github_seen.json n'a pas pu être créé au démarrage. {error} : la raison.
 github_init_error = "⚠️ Veille GitHub : initialisation impossible ({error}). Nouvel essai à la prochaine vérification."
+
+# Quand le fichier modrinth_status.json vient d'être créé (premier lancement, ou fichier perdu).
+# {count} : le nombre de projets suivis · {pending} : ceux en attente de validation.
+modrinth_init = "Suivi Modrinth activé : {count} projet(s), dont {pending} en attente de validation. Si un projet en attente manque, ajoute les droits « Read projects » et « Read organizations » à ton token."
+
+# Quand le fichier modrinth_status.json n'a pas pu être créé au démarrage. {error} : la raison.
+modrinth_init_error = "⚠️ Suivi Modrinth : initialisation impossible ({error}). Nouvel essai à la prochaine vérification."
