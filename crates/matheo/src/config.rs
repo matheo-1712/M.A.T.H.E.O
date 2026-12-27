@@ -84,7 +84,7 @@ fn modrinth_from_env() -> anyhow::Result<Option<ModrinthSettings>> {
         Some(value) => value.parse().context("MODRINTH_TOP_PROJECTS doit être un nombre")?,
         None => DEFAULT_TOP_PROJECTS,
     };
-    Ok(Some(ModrinthSettings { token, top_projects }))
+    Ok(Some(ModrinthSettings { token, username: non_empty("MODRINTH_USERNAME"), top_projects }))
 }
 
 /// Lit la configuration de l'alerte de validation Modrinth. Il faut le token et le pseudo.

@@ -16,7 +16,7 @@ pub enum Command {
     Ping,
     /// Afficher l'identifiant de cette conversation.
     Id,
-    /// Bilan Modrinth d'hier (ou « 3 » : il y a 3 jours, « semaine » : les 7 derniers jours).
+    /// Bilan Modrinth d'hier (ou « 3 » : il y a 3 jours, « semaine » : les 7 derniers jours, « total » : depuis le début).
     Modrinth(String),
 }
 
@@ -30,6 +30,8 @@ enum Period {
     DaysAgo(u64),
     /// Les 7 derniers jours complets, additionnés.
     Week,
+    /// Tout depuis le début, projet par projet.
+    Total,
 }
 
 impl Period {
@@ -38,6 +40,7 @@ impl Period {
         match text.trim().to_lowercase().as_str() {
             "" | "hier" => Some(Period::DaysAgo(1)),
             "semaine" => Some(Period::Week),
+            "total" => Some(Period::Total),
             number => number
                 .parse()
                 .ok()
@@ -78,6 +81,7 @@ async fn modrinth_text(modrinth: Option<&ModrinthStats>, period: &str) -> String
     let report = match Period::parse(period) {
         Some(Period::DaysAgo(days)) => stats.report_days_ago(days).await,
         Some(Period::Week) => stats.report_last_days(7).await,
+        Some(Period::Total) => stats.total_report().await,
         None => return fill(&MESSAGES.modrinth_usage, &[("max_days", &MAX_DAYS_AGO)]),
     };
     report.unwrap_or_else(|error| {
@@ -99,6 +103,7 @@ mod tests {
         assert_eq!(Period::parse("hier"), Some(Period::DaysAgo(1)));
         assert_eq!(Period::parse(" 3 "), Some(Period::DaysAgo(3)));
         assert_eq!(Period::parse("Semaine"), Some(Period::Week));
+        assert_eq!(Period::parse("Total"), Some(Period::Total));
         assert_eq!(Period::parse("365"), Some(Period::DaysAgo(365)));
     }
 
@@ -122,7 +127,12 @@ mod tests {
     #[tokio::test]
     async fn explains_when_disabled_or_misused() {
         assert_eq!(modrinth_text(None, "").await, MESSAGES.modrinth_disabled);
-        let stats = ModrinthStats::new(matheo_modrinth::Settings { token: "faux".to_string(), top_projects: 3 });
+        let stats = ModrinthStats::new(matheo_modrinth::Settings {
+            token: "faux".to_string(),
+            username: None,
+            top_projects: 3,
+        });
         assert!(modrinth_text(Some(&stats), "demain").await.contains("365"));
+        assert!(modrinth_text(Some(&stats), "total").await.contains("MODRINTH_USERNAME"));
     }
 }

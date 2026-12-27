@@ -1,22 +1,26 @@
-//! Le bilan de tes projets Modrinth : vues, téléchargements et revenus d'une journée ou de plusieurs.
+//! Le bilan de tes projets Modrinth : vues, téléchargements et revenus d'une journée, de plusieurs,
+//! ou depuis le début. Les projets de tes organisations comptent aussi (voir `projects.rs`).
 //! Le suivi de leur validation par les modérateurs est dans `status.rs`.
 //!
-//! Une seule requête à l'API d'analytics de Modrinth (`POST /v3/analytics`) suffit.
+//! Les chiffres viennent de l'API d'analytics de Modrinth (`POST /v3/analytics`).
 //! Elle demande un token personnel avec les droits « Read analytics » et « Read payouts ».
 //!
 //! Comme `matheo-github`, cette crate ne connaît pas Telegram : elle renvoie un texte prêt à envoyer.
 //! Les textes sont dans `messages.toml`, à la racine de cette crate.
 
+mod projects;
 mod status;
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
+use anyhow::Context;
 use chrono::{DateTime, Datelike, Days, NaiveDate, TimeZone, Utc};
 use chrono_tz::Europe::Paris;
 use matheo_messages::fill;
 use serde::Deserialize;
 
+use projects::{Portfolio, UserProject, fetch_portfolio};
 pub use status::{InitSummary, ModrinthWatcher, StatusChange, WatcherSettings};
 
 /// Les textes du bilan et du suivi, lus depuis `messages.toml` (à la racine de cette crate).
@@ -29,7 +33,13 @@ struct Messages {
     project: String,
     project_revenue: String,
     money: String,
+    total_report: String,
+    total_revenue: String,
+    total_personal: String,
+    total_organization: String,
+    total_project: String,
     date: String,
+    date_year: String,
     period: String,
     /// Exactement 7 noms (lundi en premier) : sinon le fichier est refusé au démarrage.
     weekdays: [String; 7],
@@ -61,6 +71,9 @@ pub const DEFAULT_TOP_PROJECTS: usize = 3;
 pub struct Settings {
     /// Token personnel Modrinth (commence par `mrp_`).
     pub token: String,
+    /// Ton pseudo Modrinth. Sans lui, impossible de trouver les projets de tes organisations :
+    /// seuls ceux dont tu es directement membre sont comptés.
+    pub username: Option<String>,
     /// Combien de projets afficher dans le classement (0 = pas de classement).
     pub top_projects: usize,
 }
@@ -70,6 +83,7 @@ pub struct Settings {
 pub struct ModrinthStats {
     client: reqwest::Client,
     token: String,
+    username: Option<String>,
     top_projects: usize,
 }
 
@@ -117,6 +131,19 @@ struct Project {
     name: String,
 }
 
+/// La réponse de `GET /v3/payout/balance` (seulement le champ utile).
+#[derive(Deserialize)]
+struct Balance {
+    /// Tout ce que tu as gagné, retraits compris, rangé par date de disponibilité.
+    dates: HashMap<String, Amount>,
+}
+
+impl Balance {
+    fn earned(&self) -> f64 {
+        self.dates.values().map(Amount::value).sum()
+    }
+}
+
 /// Les chiffres d'une journée pour un projet (ou pour tous).
 #[derive(Default, Debug, PartialEq)]
 struct DayStats {
@@ -130,10 +157,20 @@ impl DayStats {
     fn activity(&self) -> u64 {
         self.views + self.downloads
     }
+
+    /// Additionne les chiffres de plusieurs projets.
+    fn sum<'a>(stats: impl IntoIterator<Item = &'a DayStats>) -> DayStats {
+        stats.into_iter().fold(DayStats::default(), |total, day| DayStats {
+            views: total.views + day.views,
+            downloads: total.downloads + day.downloads,
+            revenue: total.revenue + day.revenue,
+        })
+    }
 }
 
 /// Une ligne du classement.
 struct ProjectLine {
+    id: String,
     name: String,
     day: DayStats,
 }
@@ -143,6 +180,7 @@ impl ModrinthStats {
         ModrinthStats {
             client: reqwest::Client::new(),
             token: settings.token,
+            username: settings.username,
             top_projects: settings.top_projects,
         }
     }
@@ -167,25 +205,63 @@ impl ModrinthStats {
     /// Construit le bilan du jour `first` au jour `last`, tous les deux compris.
     async fn report_between(&self, first: NaiveDate, last: NaiveDate) -> anyhow::Result<String> {
         let (start, end) = (paris_midnight(first), paris_midnight(last + Days::new(1)));
+        let projects = match &self.username {
+            Some(username) => fetch_portfolio(&self.client, &self.token, username).await?.projects,
+            None => Vec::new(),
+        };
+        let (response, with_revenue) = self.fetch_or_without_revenue(start, end, &projects).await?;
+        Ok(format_report(first, last, &summarize(response), with_revenue, self.top_projects))
+    }
+
+    /// Construit le bilan complet, depuis la création de ton premier projet jusqu'à maintenant :
+    /// chaque projet est détaillé, les tiens d'abord puis ceux de chaque organisation.
+    pub async fn total_report(&self) -> anyhow::Result<String> {
+        let Some(username) = &self.username else {
+            anyhow::bail!("ajoute MODRINTH_USERNAME dans le .env pour trouver tous tes projets");
+        };
+        let portfolio = fetch_portfolio(&self.client, &self.token, username).await?;
+        let Some(start) = portfolio.projects.iter().map(|project| project.published).min() else {
+            anyhow::bail!("aucun projet Modrinth trouvé pour « {username} »");
+        };
+        let (response, with_revenue) = self.fetch_or_without_revenue(start, Utc::now(), &portfolio.projects).await?;
+        let earned = if with_revenue {
+            let balance: Option<Balance> = projects::get(&self.client, &self.token, "payout/balance").await?;
+            Some(balance.context("solde Modrinth introuvable")?.earned())
+        } else {
+            None
+        };
+        let first = start.with_timezone(&Paris).date_naive();
+        Ok(format_total(first, username, &portfolio, summarize(response), earned))
+    }
+
+    /// Lit les chiffres de `projects` entre `start` et `end`.
+    /// Le booléen vaut `false` si le token n'a pas le droit de lire les revenus.
+    async fn fetch_or_without_revenue(
+        &self,
+        start: DateTime<Utc>,
+        end: DateTime<Utc>,
+        projects: &[UserProject],
+    ) -> anyhow::Result<(AnalyticsResponse, bool)> {
 
         // Sans le droit « Read payouts », Modrinth refuse toute la requête dès qu'on demande
         // les revenus : on réessaie alors sans eux, pour avoir au moins les vues et téléchargements.
-        if let Some(response) = self.fetch(start, end, true).await? {
-            return Ok(format_report(first, last, &summarize(response), true, self.top_projects));
+        if let Some(response) = self.fetch(start, end, projects, true).await? {
+            return Ok((response, true));
         }
         log::warn!("Token Modrinth sans le droit « Read payouts » : bilan sans les revenus");
-        match self.fetch(start, end, false).await? {
-            Some(response) => Ok(format_report(first, last, &summarize(response), false, self.top_projects)),
+        match self.fetch(start, end, projects, false).await? {
+            Some(response) => Ok((response, false)),
             None => anyhow::bail!("Modrinth refuse le token : vérifie MODRINTH_TOKEN et son droit « Read analytics »"),
         }
     }
 
     /// Demande à Modrinth les vues et téléchargements (et les revenus si `with_revenue`)
-    /// de chaque projet entre `start` et `end`. `None` si Modrinth refuse le token (401).
+    /// de chacun de ces projets entre `start` et `end`. `None` si Modrinth refuse le token (401).
     async fn fetch(
         &self,
         start: DateTime<Utc>,
         end: DateTime<Utc>,
+        projects: &[UserProject],
         with_revenue: bool,
     ) -> anyhow::Result<Option<AnalyticsResponse>> {
         let by_project = serde_json::json!({ "bucket_by": ["project_id"] });
@@ -203,6 +279,8 @@ impl ModrinthStats {
                 "resolution": { "slices": 1 }, // Toute la période d'un seul bloc.
             },
             "return_metrics": metrics,
+            // Liste vide = les projets dont tu es directement membre, donc sans tous ceux des organisations.
+            "project_ids": projects.iter().map(|project| &project.id).collect::<Vec<_>>(),
         });
 
         let response = self
@@ -254,8 +332,8 @@ fn summarize(response: AnalyticsResponse) -> Vec<ProjectLine> {
     let mut lines: Vec<ProjectLine> = days
         .into_iter()
         .map(|(id, day)| {
-            let name = response.projects.get(&id).map(|p| p.name.clone()).unwrap_or(id);
-            ProjectLine { name, day }
+            let name = response.projects.get(&id).map(|p| p.name.clone()).unwrap_or_else(|| id.clone());
+            ProjectLine { id, name, day }
         })
         .collect();
     // Seule la journée compte, pas les totaux depuis la création du projet.
@@ -269,11 +347,7 @@ fn summarize(response: AnalyticsResponse) -> Vec<ProjectLine> {
 /// les plus actifs sont détaillés ; ceux sans vue ni téléchargement n'y figurent pas.
 fn format_report(first: NaiveDate, last: NaiveDate, lines: &[ProjectLine], with_revenue: bool, top: usize) -> String {
     let m = &*MESSAGES;
-    let total = DayStats {
-        views: lines.iter().map(|line| line.day.views).sum(),
-        downloads: lines.iter().map(|line| line.day.downloads).sum(),
-        revenue: lines.iter().map(|line| line.day.revenue).sum(),
-    };
+    let total = DayStats::sum(lines.iter().map(|line| &line.day));
 
     let mut ranking = String::new();
     let active: Vec<&ProjectLine> = lines.iter().filter(|line| line.day.activity() > 0).take(top).collect();
@@ -312,6 +386,89 @@ fn format_report(first: NaiveDate, last: NaiveDate, lines: &[ProjectLine], with_
             ("downloads", &thousands(total.downloads)),
             ("revenue", &revenue),
             ("top", &ranking),
+        ],
+    )
+}
+
+/// Construit le bilan complet, à partir de `messages.toml`. Tous les projets y figurent,
+/// même sans activité. `earned` est ce que tu as gagné, ou `None` si Modrinth a refusé les revenus.
+fn format_total(
+    first: NaiveDate,
+    username: &str,
+    portfolio: &Portfolio,
+    lines: Vec<ProjectLine>,
+    earned: Option<f64>,
+) -> String {
+    let m = &*MESSAGES;
+    let mut stats: HashMap<String, DayStats> = lines.into_iter().map(|line| (line.id, line.day)).collect();
+    let projects: Vec<(&UserProject, DayStats)> = portfolio
+        .projects
+        .iter()
+        .map(|project| (project, stats.remove(&project.id).unwrap_or_default()))
+        .collect();
+    let project_revenue = |stats: &DayStats| match earned {
+        Some(_) => fill(&m.project_revenue, &[("revenue", &money(stats.revenue))]),
+        None => String::new(),
+    };
+
+    // Un groupe avec tes projets, puis un par organisation. Un projet d'une organisation
+    // dont tu n'es pas membre est rangé avec les tiens : tu fais partie de son équipe.
+    let owner = |project: &UserProject| {
+        portfolio.organizations.iter().position(|organization| project.organization.as_ref() == Some(&organization.id))
+    };
+    let personal = (None, &m.total_personal, username);
+    let organizations = portfolio.organizations.iter().enumerate();
+    let organizations = organizations.map(|(i, org)| (Some(i), &m.total_organization, org.name.as_str()));
+    let mut groups = String::new();
+    for (group, header, name) in std::iter::once(personal).chain(organizations) {
+        let mut members: Vec<_> = projects.iter().filter(|(project, _)| owner(project) == group).collect();
+        if members.is_empty() {
+            continue;
+        }
+        members.sort_by(|(a, a_stats), (b, b_stats)| {
+            b_stats.activity().cmp(&a_stats.activity()).then(a.name.cmp(&b.name))
+        });
+        let total = DayStats::sum(members.iter().map(|(_, stats)| stats));
+        groups.push_str(&fill(
+            header,
+            &[
+                ("count", &members.len()),
+                ("views", &thousands(total.views)),
+                ("downloads", &thousands(total.downloads)),
+                ("revenue", &project_revenue(&total)),
+                ("name", &name),
+            ],
+        ));
+        for (project, stats) in members {
+            groups.push_str(&fill(
+                &m.total_project,
+                &[
+                    ("views", &thousands(stats.views)),
+                    ("downloads", &thousands(stats.downloads)),
+                    ("revenue", &project_revenue(stats)),
+                    ("name", &project.name),
+                ],
+            ));
+        }
+    }
+
+    let total = DayStats::sum(projects.iter().map(|(_, stats)| stats));
+    let revenue = match earned {
+        Some(earned) => fill(&m.total_revenue, &[("revenue", &money(total.revenue)), ("earned", &money(earned))]),
+        None => m.revenue_unavailable.clone(),
+    };
+    let date = fill(
+        &m.date_year,
+        &[("day", &first.day()), ("month", &m.months[first.month0() as usize]), ("year", &first.year())],
+    );
+    fill(
+        &m.total_report,
+        &[
+            ("date", &date),
+            ("views", &thousands(total.views)),
+            ("downloads", &thousands(total.downloads)),
+            ("revenue", &revenue),
+            ("projects", &groups),
         ],
     )
 }
@@ -470,6 +627,62 @@ mod tests {
 
         let none = format_report(day, day, &summarize(response()), true, 0);
         assert!(!none.contains(MESSAGES.top_header.trim()));
+    }
+
+    /// Un projet à toi (AAA), deux d'une organisation (BBB, et CCC sans aucune statistique).
+    fn portfolio() -> Portfolio {
+        let project = |id: &str, name: &str, organization: Option<&str>| {
+            serde_json::from_value(serde_json::json!({
+                "id": id,
+                "name": name,
+                "status": "approved",
+                "organization": organization,
+                "published": "2025-03-02T21:43:05Z",
+            }))
+            .unwrap()
+        };
+        Portfolio {
+            projects: vec![
+                project("AAA", "Gros projet", None),
+                project("BBB", "Petit projet", Some("ORG")),
+                project("CCC", "Projet discret", Some("ORG")),
+            ],
+            organizations: vec![projects::Organization { id: "ORG".to_string(), name: "Ma guilde".to_string() }],
+        }
+    }
+
+    #[test]
+    fn total_lists_every_project_by_owner() {
+        let first = NaiveDate::from_ymd_opt(2025, 3, 2).unwrap();
+        let text = format_total(first, "moi", &portfolio(), summarize(response()), Some(0.42));
+        position(&text, "2 mars 2025");
+        position(&text, "1 240");
+        position(&text, "305");
+        // Ce que les projets ont rapporté, et ta part.
+        position(&text, "0,85 $");
+        position(&text, "0,42 $");
+        // Tes projets, puis ceux de l'organisation, même sans activité.
+        let order = ["moi", "Gros projet", "Ma guilde", "Petit projet", "Projet discret"];
+        assert!(order.map(|part| position(&text, part)).is_sorted(), "{text}");
+    }
+
+    #[test]
+    fn total_without_revenue() {
+        let first = NaiveDate::from_ymd_opt(2025, 3, 2).unwrap();
+        let text = format_total(first, "moi", &portfolio(), summarize(response()), None);
+        position(&text, &MESSAGES.revenue_unavailable);
+        assert!(!text.contains('$'), "aucun montant quand les revenus sont indisponibles");
+    }
+
+    #[test]
+    fn earned_adds_up_the_whole_balance() {
+        let balance: Balance = serde_json::from_value(serde_json::json!({
+            "available": "0.15",
+            "withdrawn_lifetime": "16.78",
+            "dates": { "2026-09-29T00:00:00Z": "0.39", "2025-07-30T00:00:00Z": 0.02 },
+        }))
+        .unwrap();
+        assert_eq!(money(balance.earned()), "0,41 $");
     }
 
     #[test]

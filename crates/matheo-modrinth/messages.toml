@@ -26,11 +26,33 @@ top_header_period = "\n\nTes projets les plus actifs sur la période :"
 project = "\n{rank}. {name} : {views} vues · {downloads} téléch.{revenue}"
 project_revenue = " · {revenue}"
 
+# Le bilan complet (/modrinth total), depuis la création de ton premier projet.
+# {date} : voir "date_year" plus bas · {views}, {downloads} : totaux de tous tes projets, organisations comprises
+# {revenue} : "total_revenue" ci-dessous, ou "revenue_unavailable" · {projects} : les groupes de projets
+total_report = """
+📊 Modrinth — total depuis le {date}
+
+👁 {views} vues
+📥 {downloads} téléchargements
+💰 {revenue}{projects}"""
+
+# {revenue} : ce que les projets ont rapporté à toute l'équipe · {earned} : ce que tu as gagné, retraits compris
+total_revenue = "{revenue} générés, dont {earned} pour toi"
+
+# Le titre d'un groupe : tes projets ({name} : ton pseudo), puis chaque organisation ({name} : son nom).
+# {count} : nombre de projets · {views}, {downloads}, {revenue} : totaux du groupe (revenue : voir "project_revenue")
+total_personal = "\n\n👤 {name} ({count}) : {views} vues · {downloads} téléch.{revenue}"
+total_organization = "\n\n👥 {name} ({count}) : {views} vues · {downloads} téléch.{revenue}"
+# Un projet du groupe.
+total_project = "\n• {name} : {views} vues · {downloads} téléch.{revenue}"
+
 # Un montant. {amount} : le nombre avec 2 décimales, ex. "0,08".
 money = "{amount} $"
 
 # La date du bilan, ex. "mardi 8 décembre".
 date = "{weekday} {day} {month}"
+# La date de départ du bilan complet, ex. "2 mars 2025".
+date_year = "{day} {month} {year}"
 # Quand le bilan couvre plusieurs jours. {start}, {end} : le premier et le dernier jour, au format "date".
 period = "du {start} au {end}"
 weekdays = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]
