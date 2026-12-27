@@ -16,8 +16,11 @@ cargo run
 | `/modrinth` | Le bilan Modrinth d'hier |
 | `/modrinth 3` | Le bilan d'il y a 3 jours (de 1 à 365) |
 | `/modrinth semaine` | Le total des 7 derniers jours complets |
+| `/modrinth total` | Tout depuis la création de ton premier projet, détaillé projet par projet, avec ta part des revenus |
 
 `/modrinth` demande un `MODRINTH_TOKEN` dans le `.env`, comme le bilan automatique de 9h.
+
+Tous ces bilans comptent aussi les projets de tes organisations, à condition que `MODRINTH_USERNAME` soit rempli : sans lui, seuls les projets dont tu es directement membre sont comptés, et `/modrinth total` est indisponible. Les revenus d'un projet sont ceux de toute son équipe ; seul `/modrinth total` indique en plus ce que tu as gagné toi.
 
 ## Alerte de validation Modrinth
 

@@ -3,9 +3,7 @@
 //! Le dernier statut connu de chaque projet est enregistré dans un fichier : une décision prise
 //! pendant que le bot était éteint est quand même annoncée au redémarrage.
 //!
-//! Le token a besoin des droits « Read projects » et « Read organizations » (pour les projets
-//! qui appartiennent à une organisation). Attention : sans eux, Modrinth ne renvoie pas
-//! d'erreur, il cache simplement les projets qui ne sont pas publics.
+//! La liste des projets (et les droits dont le token a besoin) est dans `projects.rs`.
 
 use std::collections::BTreeMap;
 use std::io::ErrorKind;
@@ -15,10 +13,9 @@ use std::sync::{Arc, Mutex};
 use anyhow::Context;
 use chrono::{DateTime, Duration, Utc};
 use matheo_messages::fill;
-use serde::Deserialize;
-use serde::de::DeserializeOwned;
 
 use crate::MESSAGES;
+use crate::projects::{UserProject, fetch_portfolio};
 
 /// Un projet jamais vu n'est annoncé que si la décision est récente : sinon, rejoindre une équipe
 /// ou ajouter un droit au token annoncerait de vieilles décisions.
@@ -60,26 +57,6 @@ pub struct StatusChange {
     pub text: String,
     id: String,
     status: String,
-}
-
-/// Un projet tel que l'API Modrinth le renvoie (seulement les champs utiles).
-#[derive(Deserialize)]
-struct UserProject {
-    id: String,
-    name: String,
-    slug: Option<String>,
-    /// "draft", "processing" (en attente), "approved", "unlisted", "private", "rejected" ou "withheld".
-    status: String,
-    /// Date d'envoi aux modérateurs.
-    queued: Option<DateTime<Utc>>,
-    /// Date de la première validation.
-    approved: Option<DateTime<Utc>>,
-}
-
-/// Une organisation dont tu es membre.
-#[derive(Deserialize)]
-struct Organization {
-    id: String,
 }
 
 /// La décision des modérateurs.
@@ -175,39 +152,10 @@ impl ModrinthWatcher {
         }
     }
 
-    /// Demande à Modrinth tous tes projets : les tiens et ceux de tes organisations,
-    /// y compris ceux en attente si le token le permet.
+    /// Tous tes projets : les tiens et ceux de tes organisations.
     async fn fetch_projects(&self) -> anyhow::Result<Vec<UserProject>> {
-        let username = &self.settings.username;
-        let Some(mut projects) = self.get::<Vec<UserProject>>(&format!("user/{username}/projects")).await? else {
-            anyhow::bail!("utilisateur Modrinth « {username} » introuvable, vérifie MODRINTH_USERNAME");
-        };
-        // Les projets d'une organisation ne figurent pas dans la liste ci-dessus.
-        let organizations: Vec<Organization> =
-            self.get(&format!("user/{username}/organizations")).await?.unwrap_or_default();
-        for organization in organizations {
-            let path = format!("organization/{}/projects", organization.id);
-            projects.extend(self.get::<Vec<UserProject>>(&path).await?.unwrap_or_default());
-        }
-        // Un projet peut apparaître deux fois : par l'organisation et par sa propre équipe.
-        projects.sort_by(|a, b| a.id.cmp(&b.id));
-        projects.dedup_by(|a, b| a.id == b.id);
-        Ok(projects)
-    }
-
-    /// Lit une adresse de l'API Modrinth. `None` si elle n'existe pas (404).
-    async fn get<T: DeserializeOwned>(&self, path: &str) -> anyhow::Result<Option<T>> {
-        let response = self
-            .client
-            .get(format!("https://api.modrinth.com/v3/{path}"))
-            .header("User-Agent", "matheo-bot")
-            .header("Authorization", &self.settings.token)
-            .send()
-            .await?;
-        if response.status() == reqwest::StatusCode::NOT_FOUND {
-            return Ok(None);
-        }
-        Ok(Some(response.error_for_status()?.json().await?))
+        let WatcherSettings { token, username, .. } = &*self.settings;
+        Ok(fetch_portfolio(&self.client, token, username).await?.projects)
     }
 }
 
@@ -332,6 +280,7 @@ mod tests {
             "name": format!("Projet {id}"),
             "slug": format!("projet-{id}"),
             "status": status,
+            "published": "2026-12-18T12:00:00Z",
             "queued": "2026-12-19T12:00:00Z",
             "approved": null,
             "downloads": 12,

@@ -23,4 +23,5 @@ modrinth_usage = """
 Je n'ai pas compris. Essaie :
 /modrinth : le bilan d'hier
 /modrinth 3 : le bilan d'il y a 3 jours (de 1 à {max_days})
-/modrinth semaine : le total des 7 derniers jours"""
+/modrinth semaine : le total des 7 derniers jours
+/modrinth total : tout depuis le début, projet par projet"""
